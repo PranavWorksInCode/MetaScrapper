@@ -203,3 +203,13 @@ For scanning larger lists of public accounts (`--file`) or automatically snowbal
 | **Unauthenticated scroll stops around ~24 posts** | Instagram's web server allows 12 SSR posts + 12 via *"Show more posts"* when logged out, then enforces a server-side login wall (`stoppedReason: "login_wall_reached"`) | Supply an optional browser session `Cookie` header via `--cookies` or `IG_COOKIES` (no API key required) |
 | **Empty Location History on some accounts** | Only verified `location` objects attached to posts are recorded (no speculative location guessing) | Increase `--max-enrich` or inspect location-heavy accounts (e.g., `@visitlondon`, `@starbucks`) |
 | **External `/tagged/` tab gated when logged out** | Instagram redirects `/{username}/tagged/` to `/accounts/login/` without a session | Combine co-authors, post `usertags`, caption `@mentions`, and DuckDuckGo web search, or provide `--cookies` |
+
+---
+
+## 8. Local Web UI & Download Server (`Expansion` Branch)
+
+To make extraction accessible without terminal commands, `src/ui/server.ts` provides a zero-dependency `node:http` server bound to `127.0.0.1` (`--ui` / `npm run ui` / `start-ui.bat`):
+
+- **`GET /`**: Serves the self-contained dashboard (`src/ui/dashboardHtml.ts`) with **Single Profile** and **Bulk & Auto-Discovery** views, interactive preview tables, and 1-click file download buttons.
+- **`POST /api/extract` & `POST /api/batch`**: Validate JSON inputs (1 MB cap), invoke `extractInstagramProfile()` or `runBatchScan()`, write `.xlsx`/`.csv`/`.json`/`.ndjson` files, and register allowlisted file keys in a bounded LRU-style job map (max 40 recent jobs).
+- **`GET /api/download/:jobId/:fileKey`**: Serves generated files with `Content-Disposition: attachment` strictly via the allowlisted job map (preventing path traversal).

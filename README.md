@@ -6,7 +6,21 @@ Extract public Instagram profile information—including **Username/Handle, Bio,
 
 ---
 
-## Step-by-Step Guide (No Coding Experience Needed)
+## Easiest Way: Visual Web Window (`Expansion` Branch)
+
+If you don't want to type terminal commands, use the built-in browser dashboard:
+
+- **On Windows**: Double-click **`start-ui.bat`** in the project folder. (First run installs packages automatically, then opens the app in your browser!)
+- **Or from any terminal (Windows/Mac/Linux)**:
+  ```bash
+  npm.cmd run ui     # Windows
+  npm run ui         # Mac / Linux
+  ```
+- Type any Instagram username, click **Extract Profile** (or switch to **Bulk & Auto-Discovery**), preview everything on screen, and click **Download Excel (.xlsx)**, **CSV**, or **JSON**.
+
+---
+
+## Step-by-Step Guide (Command-Line Mode)
 
 Follow these 5 simple steps on **Windows, Mac, or Linux** to run the tool from scratch.
 

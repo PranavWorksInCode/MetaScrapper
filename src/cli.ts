@@ -5,9 +5,13 @@ import { exportResult } from './exporters/exportResults.js';
 import { runBatchScan } from './extractors/batchScanner.js';
 import { extractInstagramProfile } from './extractors/instagramExtractor.js';
 import type { ExportFormat } from './types.js';
+import { startUiServer } from './ui/server.js';
 
 interface CliArgs {
   usernames: string[];
+  ui: boolean;
+  port?: number;
+  openBrowser: boolean;
   inputFile?: string;
   discoverRelated: boolean;
   maxAccounts: number;
@@ -68,8 +72,11 @@ Bulk & Auto-Discovery Options (Expansion):
   --profile-concurrency <num>    Concurrent profile workers in batch mode (default: 2)
   --delay-ms <num>               Jittered cooldown between profiles in ms (default: 600)
   --fast                         High-throughput preset (--no-browser --no-enrich --no-mentions)
-  --resume                       Resume interrupted batch scan using checkpoint.json & results.ndjson
+  --resume                       Resume batch scan using checkpoint.json & results.ndjson
   --per-account                  Also write per-profile folders alongside master CSV/XLSX/NDJSON
+  --ui                           Launch the local Web UI dashboard (http://127.0.0.1:3456)
+  --port <num>                   Custom port for --ui mode (default: 3456)
+  --open                         Automatically open the default browser when --ui starts
   -h, --help                     Show this help message
 `);
 }
@@ -77,6 +84,8 @@ Bulk & Auto-Discovery Options (Expansion):
 function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = {
     usernames: [],
+    ui: false,
+    openBrowser: false,
     discoverRelated: false,
     maxAccounts: 50,
     discoveryDepth: 1,
@@ -232,6 +241,18 @@ function parseArgs(argv: string[]): CliArgs {
       case '--per-account':
         args.perAccountExports = true;
         break;
+      case '--ui':
+        args.ui = true;
+        break;
+      case '--port':
+        if (next) {
+          args.port = Number.parseInt(next, 10);
+          i++;
+        }
+        break;
+      case '--open':
+        args.openBrowser = true;
+        break;
       default:
         if (!token.startsWith('-')) {
           args.usernames.push(token);
@@ -245,6 +266,16 @@ function parseArgs(argv: string[]): CliArgs {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.ui) {
+    const { url } = await startUiServer({
+      port: args.port,
+      openBrowser: args.openBrowser,
+    });
+    console.log(`Meta Profile Data Extractor Web UI running at ${url}`);
+    console.log('Press Ctrl+C to stop.');
+    return;
+  }
+
   if (args.help || (args.usernames.length === 0 && !args.inputFile)) {
     printHelp();
     process.exit(args.help ? 0 : 1);

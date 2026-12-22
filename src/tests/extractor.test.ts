@@ -13,6 +13,7 @@ import { exportResult, toCsv } from '../exporters/exportResults.js';
 import { extractRelatedAccounts, runBatchScan } from '../extractors/batchScanner.js';
 import { buildLocationHistory } from '../extractors/locationAnalyzer.js';
 import { findObjectsByKeys, parsePostDetailHtml, parseProfileHtml } from '../extractors/relayParser.js';
+import { startUiServer } from '../ui/server.js';
 import type { ExtractedPost, ProfileExtractionResult } from '../types.js';
 import { TtlCache } from '../utils/cache.js';
 import { loadUsernamesFromFile } from '../utils/fileLoader.js';
@@ -611,4 +612,106 @@ test('findObjectsByKeys finds multiple target keys in a single traversal pass', 
   assert.equal(found.xig_user_by_username.length, 1);
   assert.equal(found.xig_user_by_username[0]?.['username'], 'a');
   assert.equal(found.polaris_ordered_timeline_connection.length, 1);
+});
+
+test('startUiServer serves HTML UI, handles extraction & downloads, and returns structured errors', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'meta-ui-test-'));
+  const fakeExtractor = async (opts: { username: string }): Promise<ProfileExtractionResult> => {
+    const clean = normalizeUsername(opts.username);
+    if (clean === 'missing_user') throw new ProfileNotFoundError(clean);
+    return {
+      schemaVersion: '1.0.0',
+      profile: {
+        platform: 'instagram',
+        userId: '100',
+        username: clean,
+        fullName: 'UI Test',
+        profileUrl: `https://www.instagram.com/${clean}/`,
+        biography: 'Hello UI',
+        bioLinks: [],
+        followersCount: 500,
+        followersDisplay: '500',
+        followingCount: 10,
+        followingDisplay: '10',
+        postsCount: 2,
+        postsDisplay: '2',
+        profilePicUrl: null,
+        isPrivate: false,
+        isVerified: true,
+      },
+      posts: [],
+      locationHistory: { chronological: [], summary: [] },
+      mentions: [],
+      pagination: {
+        requestedMaxPosts: 24,
+        collectedPosts: 0,
+        usedBrowserScroll: false,
+        hasMoreAvailable: false,
+        stoppedReason: 'end_of_feed',
+      },
+      metrics: {
+        extractedAt: '2026-12-22T00:00:00.000Z',
+        totalDurationMs: 12,
+        profileFetchMs: 10,
+        scrollPaginationMs: 0,
+        postEnrichmentMs: 0,
+        mentionsDiscoveryMs: 2,
+        cacheHit: false,
+        browserBlockedAssetsCount: 0,
+      },
+      warnings: [],
+    };
+  };
+
+  const ui = await startUiServer({ port: 0, outRoot: tmpDir, extractorFn: fakeExtractor });
+  try {
+    const homeRes = await fetch(ui.url);
+    assert.equal(homeRes.status, 200);
+    const html = await homeRes.text();
+    assert.match(html, /Meta Profile Data Extractor/);
+
+    const healthRes = await fetch(`${ui.url}/api/health`);
+    assert.equal(healthRes.status, 200);
+    assert.deepEqual(await healthRes.json(), { ok: true, branch: 'Expansion' });
+
+    const okRes = await fetch(`${ui.url}/api/extract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: '@nasa', maxPosts: 12, maxEnrichPosts: 0 }),
+    });
+    assert.equal(okRes.status, 200);
+    const okBody = (await okRes.json()) as {
+      result: ProfileExtractionResult;
+      downloads: Record<string, string>;
+    };
+    assert.equal(okBody.result.profile.username, 'nasa');
+    assert.ok(okBody.downloads['xlsx']);
+    assert.ok(okBody.downloads['json']);
+    assert.ok(okBody.downloads['profileCsv']);
+
+    const dlXlsx = await fetch(`${ui.url}${okBody.downloads['xlsx']}`);
+    assert.equal(dlXlsx.status, 200);
+    assert.match(dlXlsx.headers.get('content-disposition') ?? '', /nasa_profile\.xlsx/);
+    assert.ok((await dlXlsx.arrayBuffer()).byteLength > 1000);
+
+    const badDownload = await fetch(`${ui.url}/api/download/badjob/xlsx`);
+    assert.equal(badDownload.status, 404);
+
+    const notFoundRes = await fetch(`${ui.url}/api/extract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'missing_user' }),
+    });
+    assert.equal(notFoundRes.status, 404);
+
+    const invalidRes = await fetch(`${ui.url}/api/extract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: '' }),
+    });
+    assert.equal(invalidRes.status, 400);
+  } finally {
+    await ui.close();
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
 });
