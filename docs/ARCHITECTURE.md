@@ -191,7 +191,10 @@ For scanning larger lists of public accounts (`--file`) or automatically snowbal
 5. **Event-Driven Pagination & Single-Pass Parsing**:
    - `parseProfileHtml()` locates `xig_user_by_username` and `polaris_ordered_timeline_connection` in a single DFS traversal (`findObjectsByKeys`).
    - `scrollPaginator.ts` filters out non-timeline background GraphQL queries before reading response bodies and uses an event-driven wake-up instead of fixed-interval polling.
-6. **Consolidated Master Reports (`exportBatchMasterReport`)**: Outputs `master_summary.csv` (streamed), `master_report.xlsx` (4 sheets: `Profiles Summary`, `Discovered Locations`, `Discovered Mentions`, `Scan Errors`), `results.ndjson`, and `scan_report.json`.
+6. **Consolidated Master Reports (`exportBatchMasterReport`) & Data Modeling**:
+   - **Single CSV (`master_summary.csv`)**: Flat 20-column schema (1 row per account). Parallel workers serialize appends through a sequential `writeChain` promise queue so concurrent finishes never interleave or corrupt CSV/NDJSON rows.
+   - **Single Excel Workbook (`master_report.xlsx`)**: Normalized multi-sheet relational layout (like SQL tables) instead of stuffing nested arrays into a single cell: `Profiles Summary` (1 row/account), `Discovered Locations` (linked via `Account` column), `Discovered Mentions` (linked via `Target Account` column), and `Scan Errors`.
+   - **Single JSON (`results.ndjson`)**: Newline-Delimited JSON (1 complete JSON object per line) instead of a monolithic `[ ... ]` array, enabling `O(1)` append-only writes, crash-safe partial recovery, and line-by-line `readline` streaming on `--resume`, alongside `scan_report.json`.
 
 ---
 
@@ -211,7 +214,7 @@ For scanning larger lists of public accounts (`--file`) or automatically snowbal
 To make extraction accessible without terminal commands, `src/ui/server.ts` provides a zero-dependency `node:http` server bound to `127.0.0.1` (`--ui` / `npm run ui` / `start-ui.bat`):
 
 - **`GET /`**: Serves the self-contained dashboard (`src/ui/dashboardHtml.ts`) with **Single Profile** and **Bulk & Auto-Discovery** views, interactive preview tables, and 1-click file download buttons.
-- **`POST /api/extract` & `POST /api/batch`**: Validate JSON inputs (1 MB cap), invoke `extractInstagramProfile()` or `runBatchScan()`, write `.xlsx`/`.csv`/`.json`/`.ndjson` files, and register allowlisted file keys in a bounded LRU-style job map (max 40 recent jobs).
+- **`POST /api/extract` & `POST /api/batch`**: Validate JSON inputs (1 MB cap), invoke `extractMetaProfile()` (routing Instagram or Facebook) or `runBatchScan()`, write `.xlsx`/`.csv`/`.json`/`.ndjson` files, and register allowlisted file keys in a bounded LRU-style job map (max 40 recent jobs).
 - **`GET /api/download/:jobId/:fileKey`**: Serves generated files with `Content-Disposition: attachment` strictly via the allowlisted job map (preventing path traversal).
 
 ---
