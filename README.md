@@ -10,13 +10,17 @@ Extract public Instagram profile information—including **Username/Handle, Bio,
 
 If you don't want to type terminal commands, use the built-in launcher & browser dashboard (supports **both Instagram and Facebook Public Pages**):
 
-- **On Windows**: Double-click **`start-ui.bat`** in the project folder:
+- **On Windows (Zero manual setup beyond Node.js)**: Make sure **Node.js 20+** ([nodejs.org](https://nodejs.org/)) and **Edge or Chrome** are installed, then simply double-click **`start-ui.bat`** in the project folder:
+  - On a fresh download, `start-ui.bat` automatically installs packages and builds the app on first launch (if you later update code via `git pull`, run `npm.cmd run build` once).
   - Choose **`[1]`** to open the **Visual Web Window** in your browser (with a Platform dropdown to pick **Instagram** or **Facebook**, preview tables, and 1-click downloads).
   - Or choose **`[2]` (Instagram)** or **`[3]` (Facebook)** right in the launcher to enter a username/page URL directly!
-- **Or from any terminal (Windows/Mac/Linux)**:
+- **On Mac / Linux** (`.bat` is Windows-only; run once to set up and launch):
   ```bash
-  npm.cmd run ui     # Windows
-  npm run ui         # Mac / Linux
+  npm install && npm run build && npm run ui
+  ```
+- **Or from Windows Command Prompt** (`cmd`):
+  ```bash
+  npm.cmd run ui
   ```
 - Pick **Instagram** or **Facebook**, enter the username or Page URL, click **Extract Profile** (or switch to **Bulk & Auto-Discovery**), preview everything on screen, and click **Download Excel (.xlsx)**, **CSV**, or **JSON**.
 
