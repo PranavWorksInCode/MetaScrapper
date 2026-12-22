@@ -713,6 +713,16 @@ test('startUiServer serves HTML UI, handles extraction & downloads, and returns 
       body: JSON.stringify({ username: '' }),
     });
     assert.equal(invalidRes.status, 400);
+
+    // If a requested port is already in use, startUiServer should automatically fall back to a free port.
+    const fallbackUi = await startUiServer({ port: ui.port, outRoot: tmpDir, extractorFn: fakeExtractor });
+    try {
+      assert.notEqual(fallbackUi.port, ui.port);
+      const fbHealth = await fetch(`${fallbackUi.url}/api/health`);
+      assert.equal(fbHealth.status, 200);
+    } finally {
+      await fallbackUi.close();
+    }
   } finally {
     await ui.close();
     await fs.rm(tmpDir, { recursive: true, force: true });

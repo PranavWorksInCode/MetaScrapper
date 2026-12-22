@@ -321,13 +321,43 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<{
     }
   });
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(requestedPort, host, () => {
-      server.removeListener('error', reject);
-      resolve();
+  const listenOnPort = (portToTry: number): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      const onError = (err: Error): void => {
+        server.removeListener('listening', onListening);
+        reject(err);
+      };
+      const onListening = (): void => {
+        server.removeListener('error', onError);
+        resolve();
+      };
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(portToTry, host);
     });
-  });
+
+  if (requestedPort === 0) {
+    await listenOnPort(0);
+  } else {
+    const candidates = [
+      ...Array.from({ length: 11 }, (_, i) => requestedPort + i),
+      0,
+    ];
+    let bound = false;
+    let lastErr: unknown;
+    for (const candidate of candidates) {
+      try {
+        await listenOnPort(candidate);
+        bound = true;
+        break;
+      } catch (err) {
+        lastErr = err;
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code !== 'EADDRINUSE') throw err;
+      }
+    }
+    if (!bound) throw lastErr;
+  }
 
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : requestedPort;
