@@ -60,10 +60,17 @@ npm start -- https://www.instagram.com/visitlondon/ --max-posts 24 --format all 
 npm start -- starbucks --no-browser --max-posts 12
 ```
 
-### Batch Extraction
+### Batch Extraction & Auto-Discovery (`Expansion` Branch)
 
 ```bash
-npm start -- --usernames nasa,visitlondon,starbucks --max-posts 24 --out-dir ./output
+# Scan accounts from a .txt or .csv file in fast SSR mode
+npm start -- --file accounts.txt --fast --profile-concurrency 3 --out-dir ./output/batch
+
+# Start from a seed account and auto-discover related public accounts (BFS)
+npm start -- visitlondon --discover --depth 1 --max-accounts 10 --fast --out-dir ./output/london-graph
+
+# Resume an interrupted batch scan from checkpoint.json / results.ndjson
+npm start -- --file accounts.txt --resume --out-dir ./output/batch
 ```
 
 ### CLI Options
@@ -71,7 +78,16 @@ npm start -- --usernames nasa,visitlondon,starbucks --max-posts 24 --out-dir ./o
 | Flag | Description | Default |
 |---|---|---|
 | `-u, --username <handle>` | Target Instagram username, `@handle`, or URL | — |
-| `--usernames <a,b,c>` | Comma-separated batch of usernames | — |
+| `--usernames <a,b,c>` | Comma-separated list of usernames | — |
+| `--file <path>` | Load usernames/URLs from `.txt` or `.csv` file | — |
+| `--discover` | Auto-discover related handles from coauthors, tags & mentions | `false` |
+| `--max-accounts <num>` | Maximum accounts in batch / discovery scan | `50` |
+| `--depth <num>` | Max BFS discovery depth from seed accounts | `1` |
+| `--profile-concurrency <num>` | Concurrent profile workers in batch mode | `2` |
+| `--delay-ms <num>` | Jittered cooldown between profile scans (ms) | `600` |
+| `--fast` | High-throughput preset (`--no-browser --no-enrich --no-mentions`) | `false` |
+| `--resume` | Resume batch scan using `checkpoint.json` & `results.ndjson` | `false` |
+| `--per-account` | Also write individual profile folders in batch mode | `false` |
 | `-n, --max-posts <num>` | Maximum posts to collect via SSR + scroll | `24` |
 | `--max-enrich <num>` | Max posts to enrich for geotags, likes, and tags | `12` |
 | `-c, --concurrency <num>` | Bounded concurrency for post enrichment | `4` |

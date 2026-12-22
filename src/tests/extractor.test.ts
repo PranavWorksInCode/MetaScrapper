@@ -10,10 +10,12 @@ import {
   ValidationError,
 } from '../errors.js';
 import { exportResult, toCsv } from '../exporters/exportResults.js';
+import { extractRelatedAccounts, runBatchScan } from '../extractors/batchScanner.js';
 import { buildLocationHistory } from '../extractors/locationAnalyzer.js';
 import { parsePostDetailHtml, parseProfileHtml } from '../extractors/relayParser.js';
 import type { ExtractedPost, ProfileExtractionResult } from '../types.js';
 import { TtlCache } from '../utils/cache.js';
+import { loadUsernamesFromFile } from '../utils/fileLoader.js';
 import {
   extractTextEntities,
   formatCompactCount,
@@ -421,4 +423,171 @@ test('TtlCache stores, retrieves, and expires entries', async () => {
   assert.equal(await cache.get('k1'), 'v1');
   await cache.set('k2', 'v2', 0);
   assert.equal(await cache.get('k2'), null);
+});
+
+test('loadUsernamesFromFile parses .txt and .csv files with deduplication and validation', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'meta-loader-test-'));
+  try {
+    const txtPath = path.join(tmpDir, 'accounts.txt');
+    await fs.writeFile(
+      txtPath,
+      '# comment line\n@NASA\nhttps://www.instagram.com/visitlondon/?hl=en\nnasa\nbad..handle\n',
+      'utf8',
+    );
+    const txtLoaded = await loadUsernamesFromFile(txtPath);
+    assert.deepEqual(txtLoaded.usernames, ['nasa', 'visitlondon']);
+    assert.equal(txtLoaded.skippedLines.length, 1);
+
+    const csvPath = path.join(tmpDir, 'accounts.csv');
+    await fs.writeFile(csvPath, 'id,handle,notes\n1,@starbucks,coffee\n2,natgeo,media\n', 'utf8');
+    const csvLoaded = await loadUsernamesFromFile(csvPath);
+    assert.deepEqual(csvLoaded.usernames, ['starbucks', 'natgeo']);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('runBatchScan performs BFS discovery, error isolation, master exports, and checkpoint resume', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'meta-batch-test-'));
+  const makeFakeResult = (username: string, coauthors: string[]): ProfileExtractionResult => ({
+    schemaVersion: '1.0.0',
+    profile: {
+      platform: 'instagram',
+      userId: username,
+      username,
+      fullName: username.toUpperCase(),
+      profileUrl: `https://www.instagram.com/${username}/`,
+      biography: 'Bio',
+      bioLinks: [],
+      followersCount: 1000,
+      followersDisplay: '1K',
+      followingCount: 10,
+      followingDisplay: '10',
+      postsCount: 5,
+      postsDisplay: '5',
+      profilePicUrl: 'https://example.com/p.jpg',
+      isPrivate: false,
+      isVerified: false,
+    },
+    posts: [
+      {
+        id: '1',
+        shortcode: `${username}_1`,
+        url: `https://www.instagram.com/p/${username}_1/`,
+        mediaType: 'image',
+        productType: 'feed',
+        caption: '',
+        accessibilityCaption: null,
+        timestamp: '2026-12-20T00:00:00.000Z',
+        timestampUnix: 1797724800,
+        likeCount: 10,
+        commentCount: 1,
+        displayUrl: null,
+        location: { id: '99', name: 'Test Hub', latitude: 10, longitude: 20 },
+        taggedUsers: [],
+        coauthors,
+        captionMentions: [],
+        hashtags: [],
+      },
+    ],
+    locationHistory: {
+      chronological: [
+        {
+          locationId: '99',
+          name: 'Test Hub',
+          latitude: 10,
+          longitude: 20,
+          postShortcode: `${username}_1`,
+          postUrl: `https://www.instagram.com/p/${username}_1/`,
+          timestamp: '2026-12-20T00:00:00.000Z',
+          source: 'geotag',
+        },
+      ],
+      summary: [
+        {
+          name: 'Test Hub',
+          locationId: '99',
+          latitude: 10,
+          longitude: 20,
+          occurrences: 1,
+          latestTimestamp: '2026-12-20T00:00:00.000Z',
+          samplePostUrl: `https://www.instagram.com/p/${username}_1/`,
+          source: 'geotag',
+        },
+      ],
+    },
+    mentions: [],
+    pagination: {
+      requestedMaxPosts: 12,
+      collectedPosts: 1,
+      usedBrowserScroll: false,
+      hasMoreAvailable: false,
+      stoppedReason: 'end_of_feed',
+    },
+    metrics: {
+      extractedAt: '2026-12-20T00:00:00.000Z',
+      totalDurationMs: 25,
+      profileFetchMs: 20,
+      scrollPaginationMs: 0,
+      postEnrichmentMs: 0,
+      mentionsDiscoveryMs: 5,
+      cacheHit: false,
+      browserBlockedAssetsCount: 0,
+    },
+    warnings: [],
+  });
+
+  const calls: string[] = [];
+  const fakeExtractor = async (opts: { username: string }) => {
+    calls.push(opts.username);
+    if (opts.username === 'seed') return makeFakeResult('seed', ['ally', 'ghost']);
+    if (opts.username === 'ghost') throw new ProfileNotFoundError('ghost');
+    return makeFakeResult(opts.username, []);
+  };
+
+  try {
+    const firstRun = await runBatchScan(
+      {
+        seedUsernames: ['seed'],
+        outDir: tmpDir,
+        discoverRelated: true,
+        discoveryDepth: 1,
+        maxAccounts: 10,
+        profileConcurrency: 2,
+        delayMs: 0,
+        fastMode: true,
+      },
+      fakeExtractor,
+    );
+
+    assert.equal(firstRun.succeededCount, 2);
+    assert.equal(firstRun.failedCount, 1);
+    assert.equal(firstRun.discoveredCount, 2);
+    assert.ok(await fs.stat(firstRun.outputFiles.masterCsvPath));
+    assert.ok(await fs.stat(firstRun.outputFiles.masterXlsxPath));
+    assert.ok(await fs.stat(firstRun.outputFiles.ndjsonPath));
+
+    const related = extractRelatedAccounts(makeFakeResult('seed', ['ally']), new Set(['ally']));
+    assert.deepEqual(related, []);
+
+    // Resume should skip already completed accounts ('seed', 'ally') and only inspect new seeds.
+    calls.length = 0;
+    const resumedRun = await runBatchScan(
+      {
+        seedUsernames: ['seed', 'fresh_user'],
+        outDir: tmpDir,
+        resume: true,
+        maxAccounts: 10,
+        delayMs: 0,
+        fastMode: true,
+      },
+      fakeExtractor,
+    );
+
+    assert.deepEqual(calls, ['fresh_user']);
+    assert.equal(resumedRun.skippedFromCheckpoint, 2);
+    assert.equal(resumedRun.succeededCount, 1);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
 });

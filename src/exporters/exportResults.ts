@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { ExportFormat, ProfileExtractionResult } from '../types.js';
+import type { BatchScanErrorEntry, ExportFormat, ProfileExtractionResult } from '../types.js';
 
 export interface ExportedFiles {
   jsonPath?: string;
@@ -243,4 +243,115 @@ export async function exportResult(
   }
 
   return exported;
+}
+
+/**
+ * Generates consolidated `master_summary.csv` and multi-sheet `master_report.xlsx`
+ * across all profiles collected in a batch or auto-discovery scan.
+ */
+export async function exportBatchMasterReport(
+  results: readonly ProfileExtractionResult[],
+  errors: readonly BatchScanErrorEntry[],
+  outDir: string,
+): Promise<{ masterCsvPath: string; masterXlsxPath: string }> {
+  const targetDir = path.resolve(outDir);
+  await fs.mkdir(targetDir, { recursive: true });
+
+  const profileHeaders = buildProfileRows(results[0] ?? {
+    schemaVersion: '1.0.0',
+    profile: {
+      platform: 'instagram',
+      userId: null,
+      username: '',
+      fullName: null,
+      profileUrl: '',
+      biography: '',
+      bioLinks: [],
+      followersCount: null,
+      followersDisplay: null,
+      followingCount: null,
+      followingDisplay: null,
+      postsCount: null,
+      postsDisplay: null,
+      profilePicUrl: null,
+      isPrivate: false,
+      isVerified: false,
+    },
+    posts: [],
+    locationHistory: { chronological: [], summary: [] },
+    mentions: [],
+    pagination: {
+      requestedMaxPosts: 0,
+      collectedPosts: 0,
+      usedBrowserScroll: false,
+      hasMoreAvailable: false,
+      stoppedReason: 'end_of_feed',
+    },
+    metrics: {
+      extractedAt: '',
+      totalDurationMs: 0,
+      profileFetchMs: 0,
+      scrollPaginationMs: 0,
+      postEnrichmentMs: 0,
+      mentionsDiscoveryMs: 0,
+      cacheHit: false,
+      browserBlockedAssetsCount: 0,
+    },
+    warnings: [],
+  })[0];
+
+  const profileRows = results.map((r) => buildProfileRows(r)[1][0]!);
+  const masterCsvPath = path.join(targetDir, 'master_summary.csv');
+  await fs.writeFile(masterCsvPath, toCsv(profileHeaders, profileRows), 'utf8');
+
+  const locHeaders = [
+    'Account',
+    'Location Name',
+    'Location ID',
+    'Latitude',
+    'Longitude',
+    'Timestamp (UTC)',
+    'Post URL',
+    'Source',
+  ];
+  const locRows: unknown[][] = [];
+  for (const r of results) {
+    for (const loc of r.locationHistory.chronological) {
+      locRows.push([
+        r.profile.username,
+        loc.name,
+        loc.locationId,
+        loc.latitude,
+        loc.longitude,
+        loc.timestamp,
+        loc.postUrl,
+        loc.source,
+      ]);
+    }
+  }
+
+  const mentionHeaders = ['Target Account', 'Source', 'Title', 'URL', 'Domain', 'Author Handle', 'Timestamp (UTC)'];
+  const mentionRows: unknown[][] = [];
+  for (const r of results) {
+    for (const m of r.mentions) {
+      mentionRows.push([r.profile.username, m.source, m.title, m.url, m.domain, m.authorHandle, m.timestamp]);
+    }
+  }
+
+  const errHeaders = ['Username', 'Error Code', 'Retryable', 'Timestamp (UTC)', 'Message'];
+  const errRows = errors.map((e) => [e.username, e.code, e.retryable, e.timestamp, e.message]);
+
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'Meta Profile Data Extractor';
+  workbook.created = new Date();
+
+  styleWorksheet(workbook.addWorksheet('Profiles Summary'), profileHeaders, profileRows);
+  styleWorksheet(workbook.addWorksheet('Discovered Locations'), locHeaders, locRows);
+  styleWorksheet(workbook.addWorksheet('Discovered Mentions'), mentionHeaders, mentionRows);
+  styleWorksheet(workbook.addWorksheet('Scan Errors'), errHeaders, errRows);
+
+  const masterXlsxPath = path.join(targetDir, 'master_report.xlsx');
+  await workbook.xlsx.writeFile(masterXlsxPath);
+
+  return { masterCsvPath, masterXlsxPath };
 }

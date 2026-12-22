@@ -2,11 +2,21 @@
 import path from 'node:path';
 import { ExtractorError } from './errors.js';
 import { exportResult } from './exporters/exportResults.js';
+import { runBatchScan } from './extractors/batchScanner.js';
 import { extractInstagramProfile } from './extractors/instagramExtractor.js';
 import type { ExportFormat } from './types.js';
 
 interface CliArgs {
   usernames: string[];
+  inputFile?: string;
+  discoverRelated: boolean;
+  maxAccounts: number;
+  discoveryDepth: number;
+  profileConcurrency: number;
+  delayMs: number;
+  fastMode: boolean;
+  resume: boolean;
+  perAccountExports: boolean;
   maxPosts: number;
   maxEnrichPosts: number;
   concurrency: number;
@@ -26,35 +36,55 @@ interface CliArgs {
 function printHelp(): void {
   console.log(`
 Meta Profile Data Extractor (Instagram Public OSINT CLI)
-Zero-API-key profile, infinite-scroll posts, location history, and mentions extractor.
+Zero-API-key profile, infinite-scroll posts, location history, mentions, and bulk scanner.
 
 Usage:
   meta-extract <username> [options]
-  npm start -- <username> [options]
+  meta-extract --file accounts.txt [options]
+  meta-extract <seed_username> --discover --max-accounts 25 [options]
 
-Options:
-  -u, --username <handle>      Target Instagram username, @handle, or profile URL
-  --usernames <a,b,c>          Comma-separated list of usernames for batch extraction
-  -n, --max-posts <num>        Max posts to collect via SSR + infinite scroll (default: 24)
-  --max-enrich <num>           Max posts to enrich for geotags/likes/tags (default: 12)
-  -c, --concurrency <num>      Bounded concurrency for post enrichment (default: 4)
-  -f, --format <fmt>           Output format: json | csv | xlsx | all (default: all)
-  -o, --out-dir <dir>          Output directory (default: ./output/<username>)
-  --no-browser                 Fast HTTP SSR only (no Playwright infinite scroll)
-  --force-browser              Force browser scroll even when max-posts <= 12
-  --no-enrich                  Skip individual post detail enrichment
-  --no-mentions                Skip public web mention discovery
-  --allow-private              Return header metadata for private accounts instead of failing
-  --browser-path <path>        Explicit Chrome/Edge/Chromium executable path
-  --cookies <header>           Optional Cookie header (or set IG_COOKIES env var)
-  --cache-ttl <seconds>        TTL cache duration in seconds (0 disables, default: 300)
-  -h, --help                   Show this help message
+Single / Standard Options:
+  -u, --username <handle>        Target Instagram username, @handle, or profile URL
+  --usernames <a,b,c>            Comma-separated list of usernames for batch extraction
+  -n, --max-posts <num>          Max posts to collect via SSR + infinite scroll (default: 24)
+  --max-enrich <num>             Max posts to enrich for geotags/likes/tags (default: 12)
+  -c, --concurrency <num>        Bounded concurrency for post enrichment (default: 4)
+  -f, --format <fmt>             Output format: json | csv | xlsx | all (default: all)
+  -o, --out-dir <dir>            Output directory (default: ./output/<username> or ./output/batch)
+  --no-browser                   Fast HTTP SSR only (no Playwright infinite scroll)
+  --force-browser                Force browser scroll even when max-posts <= 12
+  --no-enrich                    Skip individual post detail enrichment
+  --no-mentions                  Skip public web mention discovery
+  --allow-private                Return header metadata for private accounts instead of failing
+  --browser-path <path>          Explicit Chrome/Edge/Chromium executable path
+  --cookies <header>             Optional Cookie header (or set IG_COOKIES env var)
+  --cache-ttl <seconds>          TTL cache duration in seconds (0 disables, default: 300)
+
+Bulk & Auto-Discovery Options (Expansion):
+  --file <path>                  Load usernames/URLs from a .txt or .csv file
+  --discover                     Auto-discover related accounts from coauthors, tags, and mentions
+  --max-accounts <num>           Max total accounts to scan in batch/discover mode (default: 50)
+  --depth <num>                  Max BFS discovery depth from seeds (default: 1)
+  --profile-concurrency <num>    Concurrent profile workers in batch mode (default: 2)
+  --delay-ms <num>               Jittered cooldown between profiles in ms (default: 600)
+  --fast                         High-throughput preset (--no-browser --no-enrich --no-mentions)
+  --resume                       Resume interrupted batch scan using checkpoint.json & results.ndjson
+  --per-account                  Also write per-profile folders alongside master CSV/XLSX/NDJSON
+  -h, --help                     Show this help message
 `);
 }
 
 function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = {
     usernames: [],
+    discoverRelated: false,
+    maxAccounts: 50,
+    discoveryDepth: 1,
+    profileConcurrency: 2,
+    delayMs: 600,
+    fastMode: false,
+    resume: false,
+    perAccountExports: false,
     maxPosts: 24,
     maxEnrichPosts: 12,
     concurrency: 4,
@@ -160,6 +190,48 @@ function parseArgs(argv: string[]): CliArgs {
           i++;
         }
         break;
+      case '--file':
+        if (next) {
+          args.inputFile = next;
+          i++;
+        }
+        break;
+      case '--discover':
+        args.discoverRelated = true;
+        break;
+      case '--max-accounts':
+        if (next) {
+          args.maxAccounts = Number.parseInt(next, 10);
+          i++;
+        }
+        break;
+      case '--depth':
+        if (next) {
+          args.discoveryDepth = Number.parseInt(next, 10);
+          i++;
+        }
+        break;
+      case '--profile-concurrency':
+        if (next) {
+          args.profileConcurrency = Number.parseInt(next, 10);
+          i++;
+        }
+        break;
+      case '--delay-ms':
+        if (next) {
+          args.delayMs = Number.parseInt(next, 10);
+          i++;
+        }
+        break;
+      case '--fast':
+        args.fastMode = true;
+        break;
+      case '--resume':
+        args.resume = true;
+        break;
+      case '--per-account':
+        args.perAccountExports = true;
+        break;
       default:
         if (!token.startsWith('-')) {
           args.usernames.push(token);
@@ -173,9 +245,59 @@ function parseArgs(argv: string[]): CliArgs {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  if (args.help || args.usernames.length === 0) {
+  if (args.help || (args.usernames.length === 0 && !args.inputFile)) {
     printHelp();
     process.exit(args.help ? 0 : 1);
+  }
+
+  const useBatchMode = Boolean(args.inputFile || args.discoverRelated || args.resume || args.fastMode);
+
+  if (useBatchMode) {
+    const outDir = args.outDir || path.join(process.cwd(), 'output', 'batch');
+    const report = await runBatchScan({
+      seedUsernames: args.usernames,
+      inputFile: args.inputFile,
+      outDir,
+      maxAccounts: args.maxAccounts,
+      discoverRelated: args.discoverRelated,
+      discoveryDepth: args.discoveryDepth,
+      profileConcurrency: args.profileConcurrency,
+      delayMs: args.delayMs,
+      fastMode: args.fastMode,
+      resume: args.resume,
+      perAccountExports: args.perAccountExports,
+      perAccountFormat: args.format,
+      extractorOptions: {
+        maxPosts: args.maxPosts,
+        enrichPosts: !args.noEnrich,
+        maxEnrichPosts: args.maxEnrichPosts,
+        concurrency: args.concurrency,
+        discoverMentions: !args.noMentions,
+        allowPrivate: args.allowPrivate,
+        forceBrowser: args.forceBrowser,
+        noBrowser: args.noBrowser,
+        browserPath: args.browserPath,
+        cookies: args.cookies,
+        cacheTtlSeconds: args.cacheTtlSeconds,
+      },
+    });
+
+    console.log('\n=== Batch & Discovery Scan Complete ===');
+    console.log(`Attempted:    ${report.totalAttempted}`);
+    console.log(`Succeeded:    ${report.succeededCount} (+${report.skippedFromCheckpoint} resumed from checkpoint)`);
+    console.log(`Failed:       ${report.failedCount}`);
+    console.log(`Discovered:   ${report.discoveredCount} related accounts`);
+    console.log(`Duration:     ${report.durationMs}ms`);
+    console.log(`Master CSV:   ${report.outputFiles.masterCsvPath}`);
+    console.log(`Master XLSX:  ${report.outputFiles.masterXlsxPath}`);
+    console.log(`NDJSON Feed:  ${report.outputFiles.ndjsonPath}`);
+    console.log(`Scan Report:  ${report.outputFiles.reportJsonPath}`);
+    if (report.errors.length > 0) {
+      for (const e of report.errors.slice(0, 10)) {
+        console.warn(`  [WARN ${e.code}] @${e.username}: ${e.message}`);
+      }
+    }
+    return;
   }
 
   let hasErrors = false;

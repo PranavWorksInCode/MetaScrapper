@@ -153,10 +153,68 @@ export interface ExtractOptions {
   noBrowser?: boolean;
   /** Optional explicit Chrome/Edge/Chromium executable path. */
   browserPath?: string;
+  /** Optional shared Playwright Browser instance for batch reuse across multiple profiles. */
+  sharedBrowser?: import('playwright-core').Browser;
   /** Optional Cookie header string (no API key) for authenticated pagination/tagged tab access. */
   cookies?: string;
   /** Cache TTL in seconds; 0 disables cache (default: 300). */
   cacheTtlSeconds?: number;
   /** Per-request network timeout in milliseconds (default: 15000). */
   timeoutMs?: number;
+}
+
+export interface BatchScanErrorEntry {
+  username: string;
+  code: string;
+  message: string;
+  retryable: boolean;
+  timestamp: string;
+}
+
+export interface BatchScanOptions {
+  /** Initial seed usernames, handles, or profile URLs. */
+  seedUsernames: string[];
+  /** Optional path to a .txt or .csv file containing usernames/URLs. */
+  inputFile?: string;
+  /** Output directory for master files, checkpoints, and optional per-profile folders. */
+  outDir: string;
+  /** Maximum number of accounts to scan across seeds + discovered accounts (default: 50). */
+  maxAccounts?: number;
+  /** Enable BFS auto-discovery of related handles from coauthors, tags, and mentions (default: false). */
+  discoverRelated?: boolean;
+  /** Maximum BFS discovery depth from seed accounts (default: 1). */
+  discoveryDepth?: number;
+  /** Bounded number of profiles extracted concurrently (default: 2). */
+  profileConcurrency?: number;
+  /** Delay with jitter (ms) between profile fetches per worker to reduce 429 rate-limit risk (default: 600). */
+  delayMs?: number;
+  /** High-throughput preset: disables browser scroll, post enrichment, and web search (default: false). */
+  fastMode?: boolean;
+  /** Skip accounts already recorded in checkpoint.json / results.ndjson (default: false). */
+  resume?: boolean;
+  /** Also export individual per-profile JSON/CSV/XLSX folders (default: false). */
+  perAccountExports?: boolean;
+  /** Per-account format when perAccountExports is enabled (default: 'json'). */
+  perAccountFormat?: ExportFormat;
+  /** Base extractor options applied to each profile. */
+  extractorOptions?: Omit<ExtractOptions, 'username' | 'sharedBrowser'>;
+}
+
+export interface BatchScanReport {
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  totalAttempted: number;
+  succeededCount: number;
+  failedCount: number;
+  skippedFromCheckpoint: number;
+  discoveredCount: number;
+  outputFiles: {
+    ndjsonPath: string;
+    masterCsvPath: string;
+    masterXlsxPath: string;
+    reportJsonPath: string;
+    checkpointPath: string;
+  };
+  errors: BatchScanErrorEntry[];
 }

@@ -1,4 +1,4 @@
-import { chromium, type Cookie } from 'playwright-core';
+import { chromium, type Browser, type Cookie } from 'playwright-core';
 import { BrowserUnavailableError } from '../errors.js';
 import type { ExtractedPost, PaginationInfo } from '../types.js';
 import { findSystemBrowser } from '../utils/browser.js';
@@ -12,8 +12,33 @@ export interface BrowserPaginationOptions {
   initialEndCursor?: string | null;
   initialHasNextPage?: boolean;
   browserPath?: string;
+  sharedBrowser?: Browser;
   cookies?: string;
   timeoutMs?: number;
+}
+
+/**
+ * Launches a reusable headless Chromium/Edge instance using system browser auto-discovery.
+ */
+export async function launchHeadlessBrowser(browserPath?: string, username?: string): Promise<Browser> {
+  const executablePath = findSystemBrowser(browserPath);
+  try {
+    return await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+      args: [
+        '--disable-gpu',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-blink-features=AutomationControlled',
+      ],
+    });
+  } catch (err) {
+    throw new BrowserUnavailableError(
+      `Could not launch headless browser (${executablePath ?? 'playwright-chromium'}): ${err instanceof Error ? err.message : String(err)}`,
+      username,
+    );
+  }
 }
 
 export interface BrowserPaginationResult {
@@ -54,7 +79,6 @@ function parseCookieHeader(cookieHeader: string): Cookie[] {
 export async function paginateProfileWithBrowser(
   options: BrowserPaginationOptions,
 ): Promise<BrowserPaginationResult> {
-  const executablePath = findSystemBrowser(options.browserPath);
   const timeoutMs = options.timeoutMs ?? 15_000;
   const warnings: string[] = [];
 
@@ -66,27 +90,12 @@ export async function paginateProfileWithBrowser(
   let hasMoreAvailable = options.initialHasNextPage ?? true;
   let blockedAssetsCount = 0;
 
-  let browser;
-  try {
-    browser = await chromium.launch({
-      headless: true,
-      ...(executablePath ? { executablePath } : {}),
-      args: [
-        '--disable-gpu',
-        '--no-first-run',
-        '--no-default-browser-check',
-        '--disable-blink-features=AutomationControlled',
-      ],
-    });
-  } catch (err) {
-    throw new BrowserUnavailableError(
-      `Could not launch headless browser (${executablePath ?? 'playwright-chromium'}): ${err instanceof Error ? err.message : String(err)}`,
-      options.username,
-    );
-  }
+  const ownsBrowser = !options.sharedBrowser;
+  const browser = options.sharedBrowser ?? (await launchHeadlessBrowser(options.browserPath, options.username));
+  let context: Awaited<ReturnType<Browser['newContext']>> | undefined;
 
   try {
-    const context = await browser.newContext({
+    context = await browser.newContext({
       userAgent: DEFAULT_USER_AGENT,
       viewport: { width: 1280, height: 900 },
       locale: 'en-US',
@@ -250,6 +259,9 @@ export async function paginateProfileWithBrowser(
       warnings,
     };
   } finally {
-    await browser.close().catch(() => undefined);
+    await context?.close().catch(() => undefined);
+    if (ownsBrowser) {
+      await browser.close().catch(() => undefined);
+    }
   }
 }

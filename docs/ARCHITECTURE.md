@@ -158,3 +158,18 @@ Every failure maps to a typed subclass of `ExtractorError` with `code`, `statusC
   - `<username>_locations.csv`
   - `<username>_mentions.csv`
 - **XLSX (`<username>_profile.xlsx`)**: Multi-sheet Excel workbook (`Profile Summary`, `Posts`, `Location History`, `Mentions`) with frozen header rows, navy header styling, and auto-fitted column widths via `exceljs`.
+
+---
+
+## 6. Bulk Scanning & BFS Auto-Discovery (`Expansion` Branch)
+
+For scanning larger lists of public accounts (`--file`) or automatically snowballing connected accounts (`--discover`) without API keys, `batchScanner.ts` adds:
+
+1. **Shared Browser Reuse (`launchHeadlessBrowser`)**: Launches a single headless Chromium/Edge process once for the entire batch and spawns isolated `BrowserContext` sessions per profile, avoiding repeated ~2–3s browser cold-starts.
+2. **Input File Ingestion (`utils/fileLoader.ts`)**: Reads `.txt` (newline-delimited, `#` comments ignored) and `.csv` (auto-detects `username`/`handle`/`account`/`url` columns), normalizing and deduplicating handles.
+3. **BFS Graph Auto-Discovery (`extractRelatedAccounts`)**: Extracts co-authors, tagged users, caption `@mentions`, and discovered Instagram handles from each profile and enqueues unvisited accounts up to `--depth` and `--max-accounts`.
+4. **Streaming Checkpoints & Rate-Limit Protection**:
+   - Bounded `--profile-concurrency` worker pool with jittered inter-profile delays (`--delay-ms`).
+   - Shared cooldown barrier triggered automatically whenever any worker hits `RateLimitError` (`HTTP 429`).
+   - Every completed profile streams immediately to `results.ndjson` and updates `checkpoint.json` so `--resume` skips completed accounts cleanly.
+5. **Consolidated Master Reports (`exportBatchMasterReport`)**: Outputs `master_summary.csv`, `master_report.xlsx` (4 sheets: `Profiles Summary`, `Discovered Locations`, `Discovered Mentions`, `Scan Errors`), `results.ndjson`, and `scan_report.json`.

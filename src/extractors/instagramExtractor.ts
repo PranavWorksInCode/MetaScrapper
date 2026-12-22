@@ -101,6 +101,7 @@ export async function extractInstagramProfile(
         initialEndCursor: parsedSsr.endCursor,
         initialHasNextPage: parsedSsr.hasNextPage,
         browserPath: options.browserPath,
+        sharedBrowser: options.sharedBrowser,
         cookies: options.cookies,
         timeoutMs,
       });
