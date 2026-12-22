@@ -1,164 +1,93 @@
 # Meta Profile Data Extractor
 
-Extract public Instagram profile information—including **Username/Handle, Bio, Followers, Following, Posts Count, Profile Picture URL, Location History, and Account Mentions**—and save it as ready-to-open **Excel (`.xlsx`), CSV, and JSON** files.
+Extracts public Instagram profile data—**Username/Handle, Bio, Followers, Following, Posts Count, Profile Picture URL, Location History, and Account Mentions**—and exports clean **Excel (`.xlsx`), CSV, and JSON** files.
 
-**No API keys, paid accounts, or Instagram logins are required.**
+**No API keys or Instagram logins required.**
 
 ---
 
-## Step-by-Step Guide (No Coding Experience Needed)
+## 1. What You Need (One-Time Prerequisites)
 
-Follow these 5 simple steps on **Windows, Mac, or Linux** to run the tool from scratch.
+1. **Node.js `>= 20.0.0`** — Download and install the **LTS** version from [https://nodejs.org/](https://nodejs.org/).
+2. **Google Chrome or Microsoft Edge** — Pre-installed on Windows 10/11 (Edge); on Mac/Linux, install Chrome or run `npx playwright-core install chromium`.
 
-### Step 1: Install the Two Free Prerequisites (One-Time Setup)
-1. **Node.js (version 20 or newer)**:
-   - Go to [https://nodejs.org/](https://nodejs.org/), download the **LTS** installer, and click **Next** until it finishes.
-2. **A Web Browser**:
-   - Have **Google Chrome** or **Microsoft Edge** installed (Windows 10/11 already includes Microsoft Edge).
+---
 
-> **How to check if Node.js is installed:** Open a terminal/Command Prompt and type `node --version`. If you see a number like `v20.x.x` or `v24.x.x`, you're ready!
+## 2. How to Setup & Run
 
-### Step 2: Download & Open the Project Folder
-1. Download this repository (click **Code -> Download ZIP** and extract it, or run `git clone https://github.com/PranavWorksInCode/MetaScrapper.git`).
-2. Open a command window inside the extracted folder:
-   - **On Windows (Recommended — avoids PowerShell permission errors):**
-     1. Open the project folder in File Explorer.
-     2. Click the address bar at the top (where the folder path is shown), type **`cmd`**, and press **Enter**.
-   - **On Mac:** Right-click the project folder -> **Services -> New Terminal at Folder** (or open Terminal and `cd` into the folder).
-   - **On Linux:** Right-click inside the folder -> **Open in Terminal**.
+Download or clone this repository, open a terminal inside the project folder, and run the commands for your OS:
 
-### Step 3: Install Packages & Build (One-Time Setup)
-Run these two commands in the window you just opened:
+### On Windows (Use Command Prompt `cmd`)
+> Open the project folder in File Explorer, click the top address bar, type **`cmd`**, and press **Enter** (avoids Windows PowerShell script-blocking errors).
 
-**Windows (`cmd` or PowerShell):**
-```powershell
+```cmd
 npm.cmd install
 npm.cmd run build
+node dist/cli.js nasa
 ```
 
-**Mac / Linux:**
+### On Mac / Linux (Terminal)
 ```bash
 npm install
 npm run build
+node dist/cli.js nasa
 ```
-*(Wait ~10–20 seconds for it to finish. You only need to do this once.)*
 
-### Step 4: Run the Extractor on Any Public Instagram Username
-Type `node dist/cli.js` followed by any public Instagram username, `@handle`, or profile link:
+*(First-time `install` + `build` takes ~15 seconds and only needs to be run once.)*
+
+---
+
+## 3. Useful Run Commands
 
 ```bash
-# Basic run (extracts profile + up to 24 posts + locations + mentions)
-node dist/cli.js nasa
-
 # Enrich all 24 posts with Likes, Comments, and Locations
 node dist/cli.js visitlondon --max-posts 24 --max-enrich 24
 
-# You can also paste a full Instagram profile link or @handle
+# Works with @handles or full Instagram URLs
 node dist/cli.js https://www.instagram.com/starbucks/
 
-# Extract multiple accounts in one command
+# Fast mode without launching a browser (~1 second, up to 12 posts)
+node dist/cli.js nasa --no-browser --max-posts 12
+
+# Run multiple profiles in one command
 node dist/cli.js --usernames nasa,visitlondon,starbucks --max-posts 24 --max-enrich 24
 ```
 
-You will see a live summary printed in the terminal in ~8–12 seconds.
-
-### Step 5: Open Your Results in Excel
-1. Open the newly created **`output`** folder inside the project directory, then open the folder named after the account (for example, `output/nasa/`).
-2. Double-click **`<username>_profile.xlsx`** (for example, `nasa_profile.xlsx`) to open it in **Microsoft Excel**, **LibreOffice Calc**, or **Google Sheets**.
-
-Inside that single Excel workbook, you get 4 clean tabs:
-- **`Profile Summary`**: Handle, Full Name, Bio, Website Links, Followers, Following, Total Posts, Profile Picture URL, Verified/Private status.
-- **`Posts`**: Each collected post's URL, date, type (`image`/`video`/`carousel`), Likes, Comments, Location, Tagged Users, Co-authors, Hashtags, and Caption.
-- **`Location History`**: Chronological list of geotagged places visited (with latitude & longitude).
-- **`Mentions`**: Collaborations, tagged accounts, caption `@mentions`, and public web pages mentioning the account.
-
-You will also find the exact same data in **JSON** (`<username>_profile.json`) and **4 CSV files** (`_profile.csv`, `_posts.csv`, `_locations.csv`, `_mentions.csv`).
+### Where Your Files Are Saved
+Results are saved to **`output/<username>/`**:
+- `<username>_profile.xlsx` — **Excel workbook** with 4 tabs (`Profile Summary`, `Posts`, `Location History`, `Mentions`)
+- `<username>_profile.json` — Structured JSON output
+- `<username>_profile.csv`, `_posts.csv`, `_locations.csv`, `_mentions.csv` — Normalized CSV files
 
 ---
 
-## Troubleshooting (Common Issues & Fixes)
+## 4. Common Options
 
-- **Windows PowerShell says `"npm.ps1 cannot be loaded because running scripts is disabled"`**:
-  - Use **Command Prompt (`cmd`)** instead of PowerShell, **or** use `npm.cmd` and `node dist/cli.js ...` instead of `npm`.
-- **"Could not launch headless browser" error**:
-  - Install Google Chrome or Microsoft Edge, **or** run `npx playwright-core install chromium`, **or** run in fast no-browser mode: `node dist/cli.js nasa --no-browser --max-posts 12`.
-- **`[ERROR PROFILE_NOT_FOUND]`**:
-  - Check the spelling of the username (handles cannot contain spaces or exceed 30 characters).
-- **`[ERROR PRIVATE_ACCOUNT]`**:
-  - Instagram hides posts and locations on private accounts. To still save the public header info (bio, follower count, profile photo), add `--allow-private`.
-
----
-
-## Features & Engineering Highlights (Technical Reference)
-
-- **Zero API Keys Required**: Extracts structured `RelayPrefetchedStreamCache` SSR payloads and intercepts live GraphQL pagination directly.
-- **Hybrid Two-Tier Architecture for Speed**:
-  - **Fast Path (HTTP SSR)**: Fetches profile metadata and the initial 12 posts in `< 1s` without launching a browser (`--no-browser` or `--max-posts <= 12`).
-  - **Infinite Scroll / Load-More Engine**: Engages headless Playwright (auto-detecting Chrome or Edge) when deeper posts are requested, blocking images/videos/fonts/CSS (`~85%` bandwidth reduction) and capturing `PolarisLoggedOutDesktopWWWProfilePostsTabContentQuery_connection` GraphQL responses.
-- **Optimized Concurrency & Resilience**:
-  - Bounded worker-pool post enrichment (`--concurrency`)
-  - Two-layer TTL cache (in-memory + `.cache/`)
-  - Exponential backoff with full jitter for transient network / `429` rate limits
-  - Typed error taxonomy (`ProfileNotFoundError`, `PrivateAccountError`, `RateLimitError`, `AuthWallError`, `ValidationError`)
-
----
-
-## All CLI Options
-
-| Flag | Plain-English Meaning | Default |
+| Flag | What It Does | Default |
 |---|---|---|
-| `-u, --username <handle>` | Target Instagram username, `@handle`, or URL | — |
-| `--usernames <a,b,c>` | Comma-separated list of usernames to run back-to-back | — |
-| `-n, --max-posts <num>` | Maximum posts to collect via SSR + scroll | `24` |
-| `--max-enrich <num>` | How many posts to open individually for Likes, Comments & Locations | `12` |
-| `-c, --concurrency <num>` | How many post pages to fetch in parallel | `4` |
+| `-n, --max-posts <num>` | Maximum posts to collect | `24` |
+| `--max-enrich <num>` | Posts to inspect individually for Likes, Comments & Locations | `12` |
 | `-f, --format <fmt>` | Output format: `json`, `csv`, `xlsx`, or `all` | `all` |
-| `-o, --out-dir <dir>` | Custom folder to save results into | `./output/<username>` |
-| `--no-browser` | Fast mode (skip opening browser; collects up to 12 posts in ~1s) | `false` |
-| `--force-browser` | Always use browser scroll even when `max-posts <= 12` | `false` |
-| `--no-enrich` | Skip fetching Likes/Comments/Locations per post (faster) | `false` |
-| `--no-mentions` | Skip searching the public web for external mentions | `false` |
-| `--allow-private` | Save public bio & counts on private accounts instead of stopping | `false` |
-| `--browser-path <path>` | Custom path to Chrome/Edge/Chromium executable | Auto-detected |
-| `--cookies <header>` | Optional browser `Cookie` header (or `IG_COOKIES` env var) for deeper scroll | — |
-| `--cache-ttl <seconds>` | How long to reuse recent results (`0` disables caching) | `300` |
+| `-o, --out-dir <dir>` | Custom output directory | `./output/<username>` |
+| `--no-browser` | Skip browser pagination (fast SSR only, max 12 posts) | `false` |
+| `--allow-private` | Save public bio & counts for private accounts instead of failing | `false` |
+| `--cookies <header>` | Optional browser `Cookie` header (or `IG_COOKIES` env var) for >24 posts | — |
+| `--cache-ttl <seconds>` | Cache duration in seconds (`0` disables cache) | `300` |
+
+Run `node dist/cli.js --help` for the complete list of flags.
 
 ---
 
-## Known Limits & Design Trade-offs
+## 5. Known Limits & Troubleshooting
 
-- **Default Enrichment Cap (`--max-enrich 12`)**: Instagram's profile grid omits `like_count`, `comment_count`, `location`, `usertags`, and `coauthor_producers`. Fetching each post's `/p/<shortcode>/` page retrieves those fields, so `--max-enrich` defaults to `12` to keep runs fast (~8s) and avoid `429` rate limits. Pass `--max-enrich 24` (or match `--max-posts`) to enrich every collected post:
-  ```bash
-  node dist/cli.js nasa --max-posts 24 --max-enrich 24
-  ```
-- **Unauthenticated Pagination Ceiling (~24 Posts)**: Without logging in, Instagram serves 12 posts in SSR HTML and loads 12 more via *"Show more posts"* (`24` total) before gating further scrolling behind a server-side login wall (`stoppedReason: "login_wall_reached"`). To paginate deeper (100+ posts) without API keys, pass a browser session cookie via `--cookies` or `IG_COOKIES`.
-- **Geotag Availability**: `Location History` only records verified Instagram geotags attached to posts; accounts that rarely geotag posts will return fewer or zero entries alongside a clear warning.
+- **Likes/Locations stop after 12 posts**: `--max-enrich` defaults to `12` for speed and rate-limit safety. Pass `--max-enrich 24` to enrich all 24 posts.
+- **Logged-out scroll stops around ~24 posts**: Instagram limits unauthenticated browsing after 24 posts (`stoppedReason: "login_wall_reached"`). Supply `--cookies` (or `IG_COOKIES`) for deeper timelines.
+- **PowerShell error (`npm.ps1 cannot be loaded`)**: Use **`cmd`** instead of PowerShell, or run `npm.cmd` and `node dist/cli.js ...`.
 
 ---
 
-## Testing & Verification
+## 6. Testing, Samples & Technical Docs
 
-```bash
-# Windows (cmd)
-npm.cmd test
-
-# Mac / Linux
-npm test
-```
-
-Runs `tsc` compilation and the full unit test suite covering username validation, Relay JSON parsing, error classification (`ProfileNotFoundError`, `AuthWallError`, `RateLimitError`), bounded concurrency, retry backoff, location aggregation, caching, and CSV/JSON/XLSX exporters.
-
----
-
-## Pre-Generated Sample Outputs
-
-Ready-to-open sample outputs for 3 public profiles (each with 24 enriched posts) are included in `samples/`:
-- `samples/nasa/` (`nasa_profile.json`, `nasa_profile.xlsx`, and 4 CSV files)
-- `samples/visitlondon/` (`visitlondon_profile.json`, `visitlondon_profile.xlsx`, and 4 CSV files)
-- `samples/starbucks/` (`starbucks_profile.json`, `starbucks_profile.xlsx`, and 4 CSV files)
-
----
-
-## Architecture Deep Dive
-
-For a detailed technical breakdown (architecture diagrams, Relay JSON structure, Playwright GraphQL interception, performance optimizations, and error handling), see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Run unit tests**: `npm.cmd test` (Windows) or `npm test` (Mac/Linux).
+- **Pre-generated sample outputs**: Included in `samples/` for `nasa`, `visitlondon`, and `starbucks` (all 24 posts enriched in JSON, XLSX, and CSV).
+- **How everything works under the hood**: See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
