@@ -1,10 +1,26 @@
 # Technical Architecture & Engineering Guide
 
-This document explains how the **Meta Profile Data Extractor** works end-to-end, why each architectural decision was made, and how performance, reliability, and data provenance are engineered without relying on any paid API keys.
+This document explains how the **Meta Profile Data Extractor** works end-to-end—starting with a plain-English overview for non-technical readers, followed by the full engineering architecture, performance optimizations, and design trade-offs.
 
 ---
 
-## 1. High-Level Architecture
+## 0. How It Works in Plain English (Non-Technical Overview)
+
+Think of the extractor as an automated, ultra-fast browser assistant that visits a public Instagram page the same way a normal visitor does—**without needing an API key or password**—and neatly organizes what it finds into Excel, CSV, and JSON files:
+
+1. **Step 1 — Quick Profile Check (< 1 second)**:
+   - The tool loads the public Instagram profile page (`instagram.com/<username>/`) and reads the structured profile card (name, bio, website links, follower/following/post counts, profile photo, and the first 12 posts).
+   - If the account does not exist or is private, it stops immediately with a clear message.
+2. **Step 2 — Loading More Posts (Infinite Scroll / Load-More)**:
+   - If more than 12 posts are requested, the tool silently opens your computer's Chrome or Edge browser in the background (hidden from view), blocks heavy images/videos/fonts so it runs 3–5× faster, clicks **"Show more posts"**, and scrolls down while capturing the incoming post list.
+3. **Step 3 — Gathering Likes, Comments & Locations**:
+   - Instagram's main profile grid does not show Likes, Comments, or GPS Locations. So the tool checks up to `--max-enrich` individual post pages (a few at a time so Instagram doesn't block you) to fill in those missing details.
+4. **Step 4 — Finding Where the Account Was Mentioned & Saving Files**:
+   - It collects co-authors, tagged accounts, and `@mentions` from the posts, runs a quick public web search (via DuckDuckGo, no API key needed) to find other pages mentioning the account, and exports everything into **`.xlsx` (Excel)**, **`.csv`**, and **`.json`** files.
+
+---
+
+## 1. High-Level Architecture (Technical Deep Dive)
 
 The extractor uses a **hybrid two-tier pipeline** paired with a **bounded-concurrency enrichment pool** and **zero-API-key mention discovery**.
 
