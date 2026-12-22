@@ -1,0 +1,37 @@
+{
+  "name": "meta-profile-extractor",
+  "version": "1.0.0",
+  "description": "High-efficiency Meta (Instagram) public profile, post pagination, location history, and mentions extractor without API keys.",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "meta-extract": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/cli.js",
+    "dev": "node --experimental-strip-types src/cli.ts",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "lint": "tsc --noEmit"
+  },
+  "keywords": [
+    "instagram",
+    "meta",
+    "osint",
+    "scraper",
+    "playwright",
+    "typescript"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "playwright-core": "^1.50.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.3"
+  }
+}

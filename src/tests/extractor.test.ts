@@ -1,0 +1,424 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  AuthWallError,
+  ProfileNotFoundError,
+  RateLimitError,
+  ValidationError,
+} from '../errors.js';
+import { exportResult, toCsv } from '../exporters/exportResults.js';
+import { buildLocationHistory } from '../extractors/locationAnalyzer.js';
+import { parsePostDetailHtml, parseProfileHtml } from '../extractors/relayParser.js';
+import type { ExtractedPost, ProfileExtractionResult } from '../types.js';
+import { TtlCache } from '../utils/cache.js';
+import {
+  extractTextEntities,
+  formatCompactCount,
+  mapWithConcurrency,
+  normalizeUsername,
+  parseCompactCount,
+  unwrapInstagramRedirect,
+  withRetry,
+} from '../utils/concurrency.js';
+
+function makeRelayHtml(payloads: unknown[], metaDescription = '1.2M Followers, 10 Following, 450 Posts - Test', title = 'Test (@test) • Instagram'): string {
+  const scriptTags = payloads
+    .map((p) => `<script type="application/json">${JSON.stringify(p)}</script>`)
+    .join('\n');
+  return `<!DOCTYPE html><html><head><title>${title}</title><meta name="description" content="${metaDescription}" /></head><body>${scriptTags}</body></html>`;
+}
+
+test('normalizeUsername handles handles, URLs, and rejects invalid inputs', () => {
+  assert.equal(normalizeUsername('NASA'), 'nasa');
+  assert.equal(normalizeUsername('  @visitlondon/ '), 'visitlondon');
+  assert.equal(normalizeUsername('https://www.instagram.com/starbucks/?hl=en'), 'starbucks');
+  assert.throws(() => normalizeUsername(''), ValidationError);
+  assert.throws(() => normalizeUsername('bad..name'), ValidationError);
+  assert.throws(() => normalizeUsername('https://www.instagram.com/p/DgqSvVqn29N/'), ValidationError);
+});
+
+test('parseCompactCount and formatCompactCount round-trip cleanly', () => {
+  assert.equal(parseCompactCount('5,062'), 5062);
+  assert.equal(parseCompactCount('32K'), 32000);
+  assert.equal(parseCompactCount('1.8M'), 1800000);
+  assert.equal(parseCompactCount('1.2B'), 1200000000);
+  assert.equal(parseCompactCount(null), null);
+
+  assert.equal(formatCompactCount(950), '950');
+  assert.equal(formatCompactCount(32000), '32K');
+  assert.equal(formatCompactCount(1791398), '1.8M');
+});
+
+test('unwrapInstagramRedirect and extractTextEntities parse cleanly', () => {
+  const wrapped = 'https://l.instagram.com/?u=https%3A%2F%2Fwww.nasa.gov%2F&e=AT123';
+  assert.equal(unwrapInstagramRedirect(wrapped), 'https://www.nasa.gov/');
+  assert.equal(unwrapInstagramRedirect('https://example.com'), 'https://example.com');
+
+  const entities = extractTextEntities('Collab with @NASARoman and @esa! #Space #Artemis_2');
+  assert.deepEqual(entities.mentions, ['nasaroman', 'esa']);
+  assert.deepEqual(entities.hashtags, ['space', 'artemis_2']);
+});
+
+test('parseProfileHtml extracts Relay profile, bio links, counts, and initial timeline', () => {
+  const profileRelay = {
+    require: [
+      [
+        'ScheduledServerJS',
+        'handle',
+        null,
+        [
+          {
+            __bbox: {
+              require: [
+                [
+                  'RelayPrefetchedStreamCache',
+                  'next',
+                  [],
+                  [
+                    'adp_ProfileRoot',
+                    {
+                      __bbox: {
+                        result: {
+                          data: {
+                            xig_user_by_username: {
+                              pk: '12345',
+                              username: 'demo_user',
+                              full_name: 'Demo User',
+                              biography: 'Hello world',
+                              bio_links: [
+                                {
+                                  title: 'Website',
+                                  url: 'https://l.instagram.com/?u=https%3A%2F%2Fexample.com%2F',
+                                  link_type: 'external',
+                                },
+                              ],
+                              follower_count: 1500,
+                              following_count: 42,
+                              all_media_count: null,
+                              profile_pic_url: 'https://cdn.example.com/pic.jpg',
+                              is_private: false,
+                              is_verified: true,
+                            },
+                          },
+                        },
+                      },
+                    },
+                  ],
+                ],
+              ],
+            },
+          },
+        ],
+      ],
+    ],
+  };
+
+  const timelineRelay = {
+    require: [
+      [
+        'ScheduledServerJS',
+        'handle',
+        null,
+        [
+          {
+            __bbox: {
+              require: [
+                [
+                  'RelayPrefetchedStreamCache',
+                  'next',
+                  [],
+                  [
+                    'adp_ProfilePosts',
+                    {
+                      __bbox: {
+                        result: {
+                          data: {
+                            xig_user_by_username: {
+                              pk: '12345',
+                              polaris_ordered_timeline_connection: {
+                                edges: [
+                                  {
+                                    node: {
+                                      __typename: 'XIGPolarisImageMedia',
+                                      pk: '999',
+                                      code: 'ABC123xyz',
+                                      caption: { text: 'Visiting @london #travel' },
+                                      accessibility_caption: 'Photo by Demo on December 10, 2026.',
+                                      display_uri: 'https://cdn.example.com/post.jpg',
+                                      product_type: 'feed',
+                                    },
+                                  },
+                                ],
+                                page_info: { end_cursor: 'CUR_1', has_next_page: true },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  ],
+                ],
+              ],
+            },
+          },
+        ],
+      ],
+    ],
+  };
+
+  const html = makeRelayHtml([profileRelay, timelineRelay], '1,500 Followers, 42 Following, 450 Posts - Demo');
+  const parsed = parseProfileHtml(html, 'demo_user', 200);
+
+  assert.equal(parsed.profile.username, 'demo_user');
+  assert.equal(parsed.profile.followersCount, 1500);
+  assert.equal(parsed.profile.followingCount, 42);
+  assert.equal(parsed.profile.postsCount, 450);
+  assert.equal(parsed.profile.bioLinks[0]?.url, 'https://example.com/');
+  assert.equal(parsed.posts.length, 1);
+  assert.equal(parsed.posts[0]?.shortcode, 'ABC123xyz');
+  assert.deepEqual(parsed.posts[0]?.captionMentions, ['london']);
+  assert.equal(parsed.endCursor, 'CUR_1');
+  assert.equal(parsed.hasNextPage, true);
+});
+
+test('parseProfileHtml throws ProfileNotFoundError and AuthWallError appropriately', () => {
+  const notFoundHtml = '<html><head><title>Page Not Found • Instagram</title></head><body></body></html>';
+  assert.throws(() => parseProfileHtml(notFoundHtml, 'missing', 404), ProfileNotFoundError);
+
+  const shellHtml = '<html><head><title>Instagram</title></head><body></body></html>';
+  assert.throws(() => parseProfileHtml(shellHtml, 'missing', 200), ProfileNotFoundError);
+
+  const loginHtml = '<html><head><title>Login • Instagram</title></head><body></body></html>';
+  assert.throws(() => parseProfileHtml(loginHtml, 'gated', 200), AuthWallError);
+});
+
+test('parsePostDetailHtml extracts location, likes, comments, usertags, and coauthors', () => {
+  const postRelay = {
+    require: [
+      [
+        'ScheduledServerJS',
+        'handle',
+        null,
+        [
+          {
+            __bbox: {
+              require: [
+                [
+                  'RelayPrefetchedStreamCache',
+                  'next',
+                  [],
+                  [
+                    'adp_PostRoot',
+                    {
+                      __bbox: {
+                        result: {
+                          data: {
+                            xig_polaris_media: {
+                              code: 'Dg-bTOaxPiu',
+                              if_not_gated_logged_out: {
+                                pk: '405279',
+                                code: 'Dg-bTOaxPiu',
+                                taken_at: 1797351097,
+                                like_count: 3321,
+                                comment_count: 341,
+                                location: {
+                                  pk: 1286888,
+                                  name: 'F1 Drive London',
+                                  lat: 51.6025,
+                                  lng: -0.0674,
+                                },
+                                usertags: { in: [{ user: { username: 'f1drivelondon' } }] },
+                                coauthor_producers: [{ username: 'f1drivelondon' }],
+                                caption: { text: 'Race day!' },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  ],
+                ],
+              ],
+            },
+          },
+        ],
+      ],
+    ],
+  };
+
+  const detail = parsePostDetailHtml(makeRelayHtml([postRelay]), 'Dg-bTOaxPiu');
+  assert.ok(detail);
+  assert.equal(detail.location?.name, 'F1 Drive London');
+  assert.equal(detail.likeCount, 3321);
+  assert.equal(detail.commentCount, 341);
+  assert.deepEqual(detail.taggedUsers, ['f1drivelondon']);
+  assert.deepEqual(detail.coauthors, ['f1drivelondon']);
+});
+
+test('buildLocationHistory sorts chronologically and aggregates occurrences', () => {
+  const basePost: Omit<ExtractedPost, 'shortcode' | 'url' | 'timestamp' | 'location'> = {
+    id: '1',
+    mediaType: 'image',
+    productType: 'feed',
+    caption: '',
+    accessibilityCaption: null,
+    timestampUnix: null,
+    likeCount: 10,
+    commentCount: 1,
+    displayUrl: null,
+    taggedUsers: [],
+    coauthors: [],
+    captionMentions: [],
+    hashtags: [],
+  };
+
+  const posts: ExtractedPost[] = [
+    {
+      ...basePost,
+      shortcode: 'A',
+      url: 'https://www.instagram.com/p/A/',
+      timestamp: '2026-12-01T10:00:00.000Z',
+      location: { id: '10', name: 'Big Ben', latitude: 51.5, longitude: -0.12 },
+    },
+    {
+      ...basePost,
+      shortcode: 'B',
+      url: 'https://www.instagram.com/p/B/',
+      timestamp: '2026-12-10T10:00:00.000Z',
+      location: { id: '10', name: 'Big Ben', latitude: 51.5, longitude: -0.12 },
+    },
+    {
+      ...basePost,
+      shortcode: 'C',
+      url: 'https://www.instagram.com/p/C/',
+      timestamp: '2026-12-05T10:00:00.000Z',
+      location: { id: '20', name: 'Tower Bridge', latitude: 51.5, longitude: -0.07 },
+    },
+  ];
+
+  const history = buildLocationHistory(posts);
+  assert.equal(history.chronological.length, 3);
+  assert.equal(history.chronological[0]?.postShortcode, 'B');
+  assert.equal(history.summary.length, 2);
+  assert.equal(history.summary[0]?.name, 'Big Ben');
+  assert.equal(history.summary[0]?.occurrences, 2);
+});
+
+test('mapWithConcurrency bounds in-flight workers and preserves order', async () => {
+  let active = 0;
+  let peak = 0;
+  const inputs = [1, 2, 3, 4, 5, 6];
+
+  const out = await mapWithConcurrency(inputs, 2, async (n) => {
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise((r) => setTimeout(r, 15));
+    active--;
+    return n * 10;
+  });
+
+  assert.equal(peak <= 2, true);
+  assert.deepEqual(out, [10, 20, 30, 40, 50, 60]);
+});
+
+test('withRetry retries retryable RateLimitError and stops immediately on ProfileNotFoundError', async () => {
+  let attempts = 0;
+  const ok = await withRetry(
+    async () => {
+      attempts++;
+      if (attempts < 2) throw new RateLimitError('slow down');
+      return 'done';
+    },
+    { maxAttempts: 3, baseDelayMs: 10, maxDelayMs: 20 },
+  );
+  assert.equal(ok, 'done');
+  assert.equal(attempts, 2);
+
+  let nonRetryAttempts = 0;
+  await assert.rejects(
+    () =>
+      withRetry(
+        async () => {
+          nonRetryAttempts++;
+          throw new ProfileNotFoundError('ghost');
+        },
+        { maxAttempts: 3, baseDelayMs: 10 },
+      ),
+    ProfileNotFoundError,
+  );
+  assert.equal(nonRetryAttempts, 1);
+});
+
+test('toCsv escapes RFC-4180 characters and exportResult writes JSON, CSV, and XLSX', async () => {
+  const csv = toCsv(['Name', 'Bio'], [['Alice', 'Hello, "World"\nLine2']]);
+  assert.equal(csv, 'Name,Bio\r\nAlice,"Hello, ""World""\nLine2"\r\n');
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'meta-extract-test-'));
+  const sample: ProfileExtractionResult = {
+    schemaVersion: '1.0.0',
+    profile: {
+      platform: 'instagram',
+      userId: '1',
+      username: 'tester',
+      fullName: 'Tester',
+      profileUrl: 'https://www.instagram.com/tester/',
+      biography: 'Bio',
+      bioLinks: [],
+      followersCount: 100,
+      followersDisplay: '100',
+      followingCount: 10,
+      followingDisplay: '10',
+      postsCount: 5,
+      postsDisplay: '5',
+      profilePicUrl: 'https://example.com/a.jpg',
+      isPrivate: false,
+      isVerified: false,
+    },
+    posts: [],
+    locationHistory: { chronological: [], summary: [] },
+    mentions: [],
+    pagination: {
+      requestedMaxPosts: 12,
+      collectedPosts: 0,
+      usedBrowserScroll: false,
+      hasMoreAvailable: false,
+      stoppedReason: 'end_of_feed',
+    },
+    metrics: {
+      extractedAt: new Date().toISOString(),
+      totalDurationMs: 50,
+      profileFetchMs: 40,
+      scrollPaginationMs: 0,
+      postEnrichmentMs: 0,
+      mentionsDiscoveryMs: 10,
+      cacheHit: false,
+      browserBlockedAssetsCount: 0,
+    },
+    warnings: [],
+  };
+
+  try {
+    const exported = await exportResult(sample, tmpDir, 'all');
+    assert.ok(exported.jsonPath);
+    assert.ok(exported.xlsxPath);
+    assert.equal(exported.csvPaths?.length, 4);
+
+    const jsonStat = await fs.stat(exported.jsonPath);
+    const xlsxStat = await fs.stat(exported.xlsxPath);
+    assert.ok(jsonStat.size > 50);
+    assert.ok(xlsxStat.size > 1000);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('TtlCache stores, retrieves, and expires entries', async () => {
+  const cache = new TtlCache<string>();
+  await cache.set('k1', 'v1', 60);
+  assert.equal(await cache.get('k1'), 'v1');
+  await cache.set('k2', 'v2', 0);
+  assert.equal(await cache.get('k2'), null);
+});
