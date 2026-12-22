@@ -122,31 +122,63 @@ export async function paginateProfileWithBrowser(
       await route.continue();
     });
 
-    let lastGraphqlUpdateAt = Date.now();
     let seenLoginWallInGraphql = false;
+    let resolveNextBatch: (() => void) | null = null;
+
+    const waitForBatchUpdate = (maxWaitMs: number): Promise<void> =>
+      new Promise((resolve) => {
+        let settled = false;
+        const finish = (): void => {
+          if (settled) return;
+          settled = true;
+          resolveNextBatch = null;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(finish, maxWaitMs);
+        resolveNextBatch = finish;
+      });
 
     page.on('response', async (response) => {
       const url = response.url();
       if (!url.includes('graphql')) return;
+
+      // Skip non-timeline background queries (QuickPromotion, experiments, dialogs) before reading body.
+      const postData = response.request().postData() ?? '';
+      if (
+        postData &&
+        (postData.includes('QuickPromotion') ||
+          postData.includes('ExperimentQuery') ||
+          postData.includes('DynamicDialogQuery') ||
+          postData.includes('AYMLQuery'))
+      ) {
+        return;
+      }
+
       try {
         const text = await response.text();
         if (!text.startsWith('{')) return;
         const json = JSON.parse(text) as Record<string, unknown>;
         if (json['require_login'] === true) {
           seenLoginWallInGraphql = true;
+          resolveNextBatch?.();
         }
         const connections = findObjectsByKey(json, 'polaris_ordered_timeline_connection');
+        let added = false;
         for (const conn of connections) {
           const parsed = parseTimelineConnection(conn);
           if (parsed.posts.length > 0) {
             for (const p of parsed.posts) {
               if (!postMap.has(p.shortcode)) {
                 postMap.set(p.shortcode, p);
+                added = true;
               }
             }
             hasMoreAvailable = parsed.hasNextPage;
-            lastGraphqlUpdateAt = Date.now();
           }
+        }
+        if (added) {
+          resolveNextBatch?.();
         }
       } catch {
         // Non-JSON or aborted GraphQL response
@@ -212,11 +244,9 @@ export async function paginateProfileWithBrowser(
       // 2. Scroll to bottom to trigger IntersectionObserver infinite scroll loaders.
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => undefined);
 
-      // Wait briefly for GraphQL timeline network payload.
-      const waitStart = Date.now();
-      while (Date.now() - waitStart < 2800) {
-        if (postMap.size > beforeCount && Date.now() - lastGraphqlUpdateAt > 250) break;
-        await page.waitForTimeout(250);
+      // Event-driven wait: wakes immediately when GraphQL timeline payload arrives (or times out at 2.8s).
+      if (postMap.size === beforeCount && !seenLoginWallInGraphql) {
+        await waitForBatchUpdate(2800);
       }
 
       // Detect unauthenticated post-scroll login wall ("Sign up and never miss a post").

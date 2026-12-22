@@ -53,10 +53,14 @@ export function extractJsonScriptPayloads(html: string): unknown[] {
 }
 
 /**
- * Depth-first lookup for all occurrences of a given property key inside nested Relay JSON objects.
+ * Single-pass depth-first lookup for multiple target property keys inside nested Relay JSON objects.
  */
-export function findObjectsByKey(root: unknown, targetKey: string): RawRecord[] {
-  const results: RawRecord[] = [];
+export function findObjectsByKeys<const K extends readonly string[]>(
+  root: unknown,
+  targetKeys: K,
+): Record<K[number], RawRecord[]> {
+  const results = Object.fromEntries(targetKeys.map((k) => [k, [] as RawRecord[]])) as Record<K[number], RawRecord[]>;
+  const keySet = new Set<string>(targetKeys);
   const stack: unknown[] = [root];
 
   while (stack.length > 0) {
@@ -71,21 +75,24 @@ export function findObjectsByKey(root: unknown, targetKey: string): RawRecord[] 
     }
 
     const record = current as RawRecord;
-    if (Object.prototype.hasOwnProperty.call(record, targetKey)) {
-      const value = record[targetKey];
-      if (value && typeof value === 'object' && !Array.isArray(value)) {
-        results.push(value as RawRecord);
-      }
-    }
-
-    for (const val of Object.values(record)) {
-      if (val && typeof val === 'object') {
-        stack.push(val);
+    for (const [key, value] of Object.entries(record)) {
+      if (value && typeof value === 'object') {
+        if (keySet.has(key) && !Array.isArray(value)) {
+          results[key as K[number]].push(value as RawRecord);
+        }
+        stack.push(value);
       }
     }
   }
 
   return results;
+}
+
+/**
+ * Depth-first lookup for all occurrences of a given property key inside nested Relay JSON objects.
+ */
+export function findObjectsByKey(root: unknown, targetKey: string): RawRecord[] {
+  return findObjectsByKeys(root, [targetKey])[targetKey] ?? [];
 }
 
 function parsePostsCountFromMeta(html: string): { count: number | null; display: string | null } {
@@ -248,8 +255,9 @@ export function parseProfileHtml(html: string, requestedUsername: string, httpSt
   const timelineNodes: RawRecord[] = [];
 
   for (const payload of payloads) {
-    userNodes.push(...findObjectsByKey(payload, 'xig_user_by_username'));
-    timelineNodes.push(...findObjectsByKey(payload, 'polaris_ordered_timeline_connection'));
+    const found = findObjectsByKeys(payload, ['xig_user_by_username', 'polaris_ordered_timeline_connection']);
+    userNodes.push(...found.xig_user_by_username);
+    timelineNodes.push(...found.polaris_ordered_timeline_connection);
   }
 
   // Find the rich user node (contains biography or follower_count).

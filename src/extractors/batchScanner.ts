@@ -1,8 +1,18 @@
 import type { Browser } from 'playwright-core';
+import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import readline from 'node:readline';
 import { ExtractorError, RateLimitError } from '../errors.js';
-import { exportBatchMasterReport, exportResult } from '../exporters/exportResults.js';
+import {
+  type BatchSummaryRecord,
+  buildProfileSummaryRow,
+  exportBatchMasterReport,
+  exportResult,
+  PROFILE_SUMMARY_HEADERS,
+  toBatchSummaryRecord,
+  toCsvLine,
+} from '../exporters/exportResults.js';
 import type {
   BatchScanErrorEntry,
   BatchScanOptions,
@@ -64,17 +74,30 @@ export function extractRelatedAccounts(
   return [...candidates];
 }
 
-async function readNdjsonResults(ndjsonPath: string): Promise<ProfileExtractionResult[]> {
+async function streamReadNdjsonSummaries(ndjsonPath: string): Promise<BatchSummaryRecord[]> {
+  const summaries: BatchSummaryRecord[] = [];
   try {
-    const raw = await fs.readFile(ndjsonPath, 'utf8');
-    return raw
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean)
-      .map((l) => JSON.parse(l) as ProfileExtractionResult);
+    await fs.access(ndjsonPath);
   } catch {
-    return [];
+    return summaries;
   }
+
+  const rl = readline.createInterface({
+    input: createReadStream(ndjsonPath, { encoding: 'utf8' }),
+    crlfDelay: Infinity,
+  });
+
+  for await (const line of rl) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as ProfileExtractionResult;
+      summaries.push(toBatchSummaryRecord(parsed));
+    } catch {
+      // Skip partial trailing line if a previous run crashed mid-write
+    }
+  }
+  return summaries;
 }
 
 async function readCheckpoint(checkpointPath: string): Promise<CheckpointState | null> {
@@ -101,6 +124,7 @@ export async function runBatchScan(
   await fs.mkdir(outDir, { recursive: true });
 
   const ndjsonPath = path.join(outDir, 'results.ndjson');
+  const masterCsvPath = path.join(outDir, 'master_summary.csv');
   const checkpointPath = path.join(outDir, 'checkpoint.json');
   const reportJsonPath = path.join(outDir, 'scan_report.json');
 
@@ -147,17 +171,18 @@ export async function runBatchScan(
 
   const completedSet = new Set<string>();
   const queuedOrVisited = new Set<string>();
-  const results: ProfileExtractionResult[] = [];
+  // Retain only compact summaries in memory; full posts stream directly to results.ndjson.
+  const summaryRecords: BatchSummaryRecord[] = [];
   const errors: BatchScanErrorEntry[] = [];
   const queue: Array<{ username: string; depth: number }> = [];
 
   let skippedFromCheckpoint = 0;
 
   if (options.resume) {
-    const existingResults = await readNdjsonResults(ndjsonPath);
-    for (const r of existingResults) {
-      results.push(r);
-      const u = r.profile.username.toLowerCase();
+    const existingSummaries = await streamReadNdjsonSummaries(ndjsonPath);
+    for (const s of existingSummaries) {
+      summaryRecords.push(s);
+      const u = s.profile.username.toLowerCase();
       completedSet.add(u);
       queuedOrVisited.add(u);
     }
@@ -171,8 +196,17 @@ export async function runBatchScan(
       }
     }
     skippedFromCheckpoint = completedSet.size;
+    // Ensure master_summary.csv exists and matches resumed records if missing.
+    try {
+      await fs.access(masterCsvPath);
+    } catch {
+      const header = toCsvLine(PROFILE_SUMMARY_HEADERS);
+      const rows = summaryRecords.map((r) => toCsvLine(buildProfileSummaryRow(r))).join('');
+      await fs.writeFile(masterCsvPath, header + rows, 'utf8');
+    }
   } else {
     await fs.writeFile(ndjsonPath, '', 'utf8');
+    await fs.writeFile(masterCsvPath, toCsvLine(PROFILE_SUMMARY_HEADERS), 'utf8');
   }
 
   for (const seed of initialSeeds) {
@@ -199,10 +233,14 @@ export async function runBatchScan(
   let writeChain = Promise.resolve();
   let cooldownUntil = 0;
 
-  const persistProgress = async (newResult?: ProfileExtractionResult): Promise<void> => {
+  const persistProgress = async (
+    newResult?: ProfileExtractionResult,
+    summary?: BatchSummaryRecord,
+  ): Promise<void> => {
     writeChain = writeChain.then(async () => {
-      if (newResult) {
+      if (newResult && summary) {
         await fs.appendFile(ndjsonPath, JSON.stringify(newResult) + '\n', 'utf8');
+        await fs.appendFile(masterCsvPath, toCsvLine(buildProfileSummaryRow(summary)), 'utf8');
       }
       const state: CheckpointState = {
         completed: [...completedSet],
@@ -220,7 +258,7 @@ export async function runBatchScan(
 
     const worker = async (): Promise<void> => {
       while (true) {
-        if (results.length >= maxAccounts) {
+        if (summaryRecords.length >= maxAccounts) {
           return;
         }
 
@@ -247,8 +285,9 @@ export async function runBatchScan(
               sharedBrowser,
             });
 
-            if (results.length < maxAccounts) {
-              results.push(result);
+            if (summaryRecords.length < maxAccounts) {
+              const summary = toBatchSummaryRecord(result);
+              summaryRecords.push(summary);
               completedSet.add(result.profile.username.toLowerCase());
 
               if (options.perAccountExports) {
@@ -256,17 +295,17 @@ export async function runBatchScan(
                 await exportResult(result, perDir, options.perAccountFormat ?? 'json');
               }
 
-              if (discoverRelated && next.depth < discoveryDepth && results.length + queue.length < maxAccounts) {
+              if (discoverRelated && next.depth < discoveryDepth && summaryRecords.length + queue.length < maxAccounts) {
                 const related = extractRelatedAccounts(result, queuedOrVisited);
                 for (const handle of related) {
-                  if (results.length + queue.length >= maxAccounts) break;
+                  if (summaryRecords.length + queue.length >= maxAccounts) break;
                   queuedOrVisited.add(handle);
                   queue.push({ username: handle, depth: next.depth + 1 });
                   discoveredCount++;
                 }
               }
 
-              await persistProgress(result);
+              await persistProgress(result, summary);
             }
           } catch (err) {
             const entry: BatchScanErrorEntry =
@@ -294,7 +333,7 @@ export async function runBatchScan(
             await persistProgress();
           }
 
-          if (delayMs > 0 && queue.length > 0 && results.length < maxAccounts) {
+          if (delayMs > 0 && queue.length > 0 && summaryRecords.length < maxAccounts) {
             const jitter = Math.round(delayMs * (0.6 + Math.random() * 0.8));
             await new Promise((r) => setTimeout(r, jitter));
           }
@@ -310,20 +349,20 @@ export async function runBatchScan(
     await sharedBrowser?.close().catch(() => undefined);
   }
 
-  const masterFiles = await exportBatchMasterReport(results, errors, outDir);
+  const masterFiles = await exportBatchMasterReport(summaryRecords, errors, outDir, { writeCsv: false });
 
   const report: BatchScanReport = {
     startedAt,
     finishedAt: new Date().toISOString(),
     durationMs: Math.round(performance.now() - startPerf),
     totalAttempted,
-    succeededCount: results.length - skippedFromCheckpoint,
+    succeededCount: summaryRecords.length - skippedFromCheckpoint,
     failedCount: errors.length,
     skippedFromCheckpoint,
     discoveredCount,
     outputFiles: {
       ndjsonPath,
-      masterCsvPath: masterFiles.masterCsvPath,
+      masterCsvPath,
       masterXlsxPath: masterFiles.masterXlsxPath,
       reportJsonPath,
       checkpointPath,

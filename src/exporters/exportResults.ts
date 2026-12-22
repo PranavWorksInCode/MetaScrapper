@@ -9,51 +9,81 @@ export interface ExportedFiles {
   xlsxPath?: string;
 }
 
+export interface BatchSummaryRecord {
+  profile: ProfileExtractionResult['profile'];
+  postsCollected: number;
+  locationHistory: ProfileExtractionResult['locationHistory'];
+  mentions: ProfileExtractionResult['mentions'];
+  extractedAt: string;
+}
+
+function escapeCsvCell(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  const str = String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * Serializes a single row into an RFC-4180 CSV line (including trailing CRLF).
+ */
+export function toCsvLine(row: ReadonlyArray<unknown>): string {
+  return row.map(escapeCsvCell).join(',') + '\r\n';
+}
+
 /**
  * Serializes a 2D array into an RFC-4180 compliant CSV string.
  */
 export function toCsv(headers: readonly string[], rows: ReadonlyArray<ReadonlyArray<unknown>>): string {
-  const escapeCell = (value: unknown): string => {
-    if (value === null || value === undefined) return '';
-    const str = String(value);
-    if (/[",\r\n]/.test(str)) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
-
-  const lines = [headers.map(escapeCell).join(',')];
+  const lines = [headers.map(escapeCsvCell).join(',')];
   for (const row of rows) {
-    lines.push(row.map(escapeCell).join(','));
+    lines.push(row.map(escapeCsvCell).join(','));
   }
   return lines.join('\r\n') + '\r\n';
 }
 
-function buildProfileRows(result: ProfileExtractionResult): [string[], unknown[][]] {
-  const p = result.profile;
-  const headers = [
-    'Platform',
-    'User ID',
-    'Username',
-    'Full Name',
-    'Profile URL',
-    'Biography',
-    'Bio Links',
-    'Followers Count',
-    'Followers Display',
-    'Following Count',
-    'Following Display',
-    'Posts Count',
-    'Posts Display',
-    'Profile Picture URL',
-    'Is Private',
-    'Is Verified',
-    'Posts Collected',
-    'Locations Found',
-    'Mentions Found',
-    'Extracted At',
-  ];
-  const row = [
+export const PROFILE_SUMMARY_HEADERS: readonly string[] = [
+  'Platform',
+  'User ID',
+  'Username',
+  'Full Name',
+  'Profile URL',
+  'Biography',
+  'Bio Links',
+  'Followers Count',
+  'Followers Display',
+  'Following Count',
+  'Following Display',
+  'Posts Count',
+  'Posts Display',
+  'Profile Picture URL',
+  'Is Private',
+  'Is Verified',
+  'Posts Collected',
+  'Locations Found',
+  'Mentions Found',
+  'Extracted At',
+];
+
+/**
+ * Projects a full `ProfileExtractionResult` into a compact summary record so large batches
+ * do not retain heavy `posts[]` arrays in RAM.
+ */
+export function toBatchSummaryRecord(result: ProfileExtractionResult): BatchSummaryRecord {
+  return {
+    profile: result.profile,
+    postsCollected: result.posts.length,
+    locationHistory: result.locationHistory,
+    mentions: result.mentions,
+    extractedAt: result.metrics.extractedAt,
+  };
+}
+
+export function buildProfileSummaryRow(record: BatchSummaryRecord): unknown[] {
+  const p = record.profile;
+  return [
     p.platform,
     p.userId,
     p.username,
@@ -70,12 +100,15 @@ function buildProfileRows(result: ProfileExtractionResult): [string[], unknown[]
     p.profilePicUrl,
     p.isPrivate,
     p.isVerified,
-    result.posts.length,
-    result.locationHistory.chronological.length,
-    result.mentions.length,
-    result.metrics.extractedAt,
+    record.postsCollected,
+    record.locationHistory.chronological.length,
+    record.mentions.length,
+    record.extractedAt,
   ];
-  return [headers, [row]];
+}
+
+function buildProfileRows(result: ProfileExtractionResult): [string[], unknown[][]] {
+  return [[...PROFILE_SUMMARY_HEADERS], [buildProfileSummaryRow(toBatchSummaryRecord(result))]];
 }
 
 function buildPostsRows(result: ProfileExtractionResult): [string[], unknown[][]] {
@@ -246,63 +279,27 @@ export async function exportResult(
 }
 
 /**
- * Generates consolidated `master_summary.csv` and multi-sheet `master_report.xlsx`
- * across all profiles collected in a batch or auto-discovery scan.
+ * Generates consolidated `master_summary.csv` (unless already streamed) and multi-sheet
+ * `master_report.xlsx` across all compact summary records collected in a batch scan.
  */
 export async function exportBatchMasterReport(
-  results: readonly ProfileExtractionResult[],
+  records: ReadonlyArray<BatchSummaryRecord | ProfileExtractionResult>,
   errors: readonly BatchScanErrorEntry[],
   outDir: string,
+  options?: { writeCsv?: boolean },
 ): Promise<{ masterCsvPath: string; masterXlsxPath: string }> {
   const targetDir = path.resolve(outDir);
   await fs.mkdir(targetDir, { recursive: true });
 
-  const profileHeaders = buildProfileRows(results[0] ?? {
-    schemaVersion: '1.0.0',
-    profile: {
-      platform: 'instagram',
-      userId: null,
-      username: '',
-      fullName: null,
-      profileUrl: '',
-      biography: '',
-      bioLinks: [],
-      followersCount: null,
-      followersDisplay: null,
-      followingCount: null,
-      followingDisplay: null,
-      postsCount: null,
-      postsDisplay: null,
-      profilePicUrl: null,
-      isPrivate: false,
-      isVerified: false,
-    },
-    posts: [],
-    locationHistory: { chronological: [], summary: [] },
-    mentions: [],
-    pagination: {
-      requestedMaxPosts: 0,
-      collectedPosts: 0,
-      usedBrowserScroll: false,
-      hasMoreAvailable: false,
-      stoppedReason: 'end_of_feed',
-    },
-    metrics: {
-      extractedAt: '',
-      totalDurationMs: 0,
-      profileFetchMs: 0,
-      scrollPaginationMs: 0,
-      postEnrichmentMs: 0,
-      mentionsDiscoveryMs: 0,
-      cacheHit: false,
-      browserBlockedAssetsCount: 0,
-    },
-    warnings: [],
-  })[0];
+  const normalized: BatchSummaryRecord[] = records.map((r) =>
+    'postsCollected' in r ? r : toBatchSummaryRecord(r),
+  );
 
-  const profileRows = results.map((r) => buildProfileRows(r)[1][0]!);
+  const profileRows = normalized.map((r) => buildProfileSummaryRow(r));
   const masterCsvPath = path.join(targetDir, 'master_summary.csv');
-  await fs.writeFile(masterCsvPath, toCsv(profileHeaders, profileRows), 'utf8');
+  if (options?.writeCsv !== false) {
+    await fs.writeFile(masterCsvPath, toCsv(PROFILE_SUMMARY_HEADERS, profileRows), 'utf8');
+  }
 
   const locHeaders = [
     'Account',
@@ -315,7 +312,7 @@ export async function exportBatchMasterReport(
     'Source',
   ];
   const locRows: unknown[][] = [];
-  for (const r of results) {
+  for (const r of normalized) {
     for (const loc of r.locationHistory.chronological) {
       locRows.push([
         r.profile.username,
@@ -332,7 +329,7 @@ export async function exportBatchMasterReport(
 
   const mentionHeaders = ['Target Account', 'Source', 'Title', 'URL', 'Domain', 'Author Handle', 'Timestamp (UTC)'];
   const mentionRows: unknown[][] = [];
-  for (const r of results) {
+  for (const r of normalized) {
     for (const m of r.mentions) {
       mentionRows.push([r.profile.username, m.source, m.title, m.url, m.domain, m.authorHandle, m.timestamp]);
     }
@@ -345,7 +342,7 @@ export async function exportBatchMasterReport(
   workbook.creator = 'Meta Profile Data Extractor';
   workbook.created = new Date();
 
-  styleWorksheet(workbook.addWorksheet('Profiles Summary'), profileHeaders, profileRows);
+  styleWorksheet(workbook.addWorksheet('Profiles Summary'), PROFILE_SUMMARY_HEADERS, profileRows);
   styleWorksheet(workbook.addWorksheet('Discovered Locations'), locHeaders, locRows);
   styleWorksheet(workbook.addWorksheet('Discovered Mentions'), mentionHeaders, mentionRows);
   styleWorksheet(workbook.addWorksheet('Scan Errors'), errHeaders, errRows);

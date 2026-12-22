@@ -12,7 +12,7 @@ import {
 import { exportResult, toCsv } from '../exporters/exportResults.js';
 import { extractRelatedAccounts, runBatchScan } from '../extractors/batchScanner.js';
 import { buildLocationHistory } from '../extractors/locationAnalyzer.js';
-import { parsePostDetailHtml, parseProfileHtml } from '../extractors/relayParser.js';
+import { findObjectsByKeys, parsePostDetailHtml, parseProfileHtml } from '../extractors/relayParser.js';
 import type { ExtractedPost, ProfileExtractionResult } from '../types.js';
 import { TtlCache } from '../utils/cache.js';
 import { loadUsernamesFromFile } from '../utils/fileLoader.js';
@@ -587,7 +587,28 @@ test('runBatchScan performs BFS discovery, error isolation, master exports, and 
     assert.deepEqual(calls, ['fresh_user']);
     assert.equal(resumedRun.skippedFromCheckpoint, 2);
     assert.equal(resumedRun.succeededCount, 1);
+
+    // Streamed master_summary.csv should contain header + all 3 profiles ('seed', 'ally', 'fresh_user').
+    const masterCsv = await fs.readFile(resumedRun.outputFiles.masterCsvPath, 'utf8');
+    const csvLines = masterCsv.trim().split(/\r?\n/);
+    assert.equal(csvLines.length, 4);
+    assert.match(masterCsv, /,seed,/);
+    assert.match(masterCsv, /,ally,/);
+    assert.match(masterCsv, /,fresh_user,/);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('findObjectsByKeys finds multiple target keys in a single traversal pass', () => {
+  const tree = {
+    nested: [
+      { xig_user_by_username: { pk: '1', username: 'a' } },
+      { other: { polaris_ordered_timeline_connection: { edges: [] } } },
+    ],
+  };
+  const found = findObjectsByKeys(tree, ['xig_user_by_username', 'polaris_ordered_timeline_connection']);
+  assert.equal(found.xig_user_by_username.length, 1);
+  assert.equal(found.xig_user_by_username[0]?.['username'], 'a');
+  assert.equal(found.polaris_ordered_timeline_connection.length, 1);
 });
