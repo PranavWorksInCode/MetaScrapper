@@ -202,6 +202,7 @@ Ready-to-open sample outputs for 3 public profiles (each with 24 enriched posts)
 
 ---
 
-## Architecture Deep Dive
+## User Guide & Architecture Deep Dive
 
-For a detailed technical breakdown (architecture diagrams, Relay JSON structure, Playwright GraphQL interception, performance optimizations, and error handling), see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Normal & Bulk Step-by-Step Guide**: See [docs/USER_GUIDE.md](docs/USER_GUIDE.md) for complete walkthroughs of single-profile extraction, file-based bulk scans, auto-discovery, resuming, and the Web UI.
+- **Technical Architecture**: For architecture diagrams, Relay JSON structure, Playwright GraphQL interception, performance optimizations, and error handling, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
