@@ -173,3 +173,14 @@ For scanning larger lists of public accounts (`--file`) or automatically snowbal
    - Shared cooldown barrier triggered automatically whenever any worker hits `RateLimitError` (`HTTP 429`).
    - Every completed profile streams immediately to `results.ndjson` and updates `checkpoint.json` so `--resume` skips completed accounts cleanly.
 5. **Consolidated Master Reports (`exportBatchMasterReport`)**: Outputs `master_summary.csv`, `master_report.xlsx` (4 sheets: `Profiles Summary`, `Discovered Locations`, `Discovered Mentions`, `Scan Errors`), `results.ndjson`, and `scan_report.json`.
+
+---
+
+## 7. Known Limits & Design Trade-offs
+
+| Constraint | Root Cause | Mitigation / How to Override |
+|---|---|---|
+| **Likes/Comments/Locations stop after 12 posts by default** | Profile grid JSON omits engagement counts, geotags, and tags; each post requires an individual `/p/<shortcode>/` fetch, so `--max-enrich` defaults to `12` to keep runs ~8s and avoid `429` rate limits | Pass `--max-enrich 24` (or equal to `--max-posts`) to enrich all collected posts |
+| **Unauthenticated scroll stops around ~24 posts** | Instagram's web server allows 12 SSR posts + 12 via *"Show more posts"* when logged out, then enforces a server-side login wall (`stoppedReason: "login_wall_reached"`) | Supply an optional browser session `Cookie` header via `--cookies` or `IG_COOKIES` (no API key required) |
+| **Empty Location History on some accounts** | Only verified `location` objects attached to posts are recorded (no speculative location guessing) | Increase `--max-enrich` or inspect location-heavy accounts (e.g., `@visitlondon`, `@starbucks`) |
+| **External `/tagged/` tab gated when logged out** | Instagram redirects `/{username}/tagged/` to `/accounts/login/` without a session | Combine co-authors, post `usertags`, caption `@mentions`, and DuckDuckGo web search, or provide `--cookies` |
