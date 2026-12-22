@@ -88,6 +88,17 @@ npm start -- --usernames nasa,visitlondon,starbucks --max-posts 24 --out-dir ./o
 
 ---
 
+## Known Limits & Design Trade-offs
+
+- **Default Enrichment Cap (`--max-enrich 12`)**: Instagram's profile feed grid omits `like_count`, `comment_count`, `location`, `usertags`, and `coauthor_producers`. Fetching each post's `/p/<shortcode>/` page retrieves those fields, so `--max-enrich` defaults to `12` to keep runs fast (~8s) and avoid `429` rate limits. Pass `--max-enrich 24` (or match `--max-posts`) to enrich every collected post:
+  ```bash
+  npm start -- nasa --max-posts 24 --max-enrich 24
+  ```
+- **Unauthenticated Pagination Ceiling (~24 Posts)**: Without login cookies, Instagram serves 12 posts in SSR HTML and loads 12 more via *"Show more posts"* (`24` total) before gating further scrolling behind a server-side login wall (`stoppedReason: "login_wall_reached"`). To paginate deeper (100+ posts) without API keys, pass a browser session cookie via `--cookies` or `IG_COOKIES`.
+- **Geotag Availability**: `Location History` reflects verified Instagram geotags attached to posts; accounts that rarely geotag posts (e.g., institutional accounts) will return fewer or zero entries alongside a clear warning.
+
+---
+
 ## Testing & Verification
 
 ```bash

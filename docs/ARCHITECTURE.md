@@ -158,3 +158,14 @@ Every failure maps to a typed subclass of `ExtractorError` with `code`, `statusC
   - `<username>_locations.csv`
   - `<username>_mentions.csv`
 - **XLSX (`<username>_profile.xlsx`)**: Multi-sheet Excel workbook (`Profile Summary`, `Posts`, `Location History`, `Mentions`) with frozen header rows, navy header styling, and auto-fitted column widths via `exceljs`.
+
+---
+
+## 6. Known Limits & Design Trade-offs
+
+| Constraint | Root Cause | Mitigation / How to Override |
+|---|---|---|
+| **Likes/Comments/Locations stop after 12 posts by default** | Profile grid JSON omits engagement counts, geotags, and tags; each post requires an individual `/p/<shortcode>/` fetch, so `--max-enrich` defaults to `12` to keep runs ~8s and avoid `429` rate limits | Pass `--max-enrich 24` (or equal to `--max-posts`) to enrich all collected posts |
+| **Unauthenticated scroll stops around ~24 posts** | Instagram's web server allows 12 SSR posts + 12 via *"Show more posts"* when logged out, then enforces a server-side login wall (`stoppedReason: "login_wall_reached"`) | Supply an optional browser session `Cookie` header via `--cookies` or `IG_COOKIES` (no API key required) |
+| **Empty Location History on some accounts** | Only verified `location` objects attached to posts are recorded (no speculative location guessing) | Increase `--max-enrich` or inspect location-heavy accounts (e.g., `@visitlondon`, `@starbucks`) |
+| **External `/tagged/` tab gated when logged out** | Instagram redirects `/{username}/tagged/` to `/accounts/login/` without a session | Combine co-authors, post `usertags`, caption `@mentions`, and DuckDuckGo web search, or provide `--cookies` |
