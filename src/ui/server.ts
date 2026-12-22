@@ -8,8 +8,8 @@ import { pathToFileURL } from 'node:url';
 import { ExtractorError, ValidationError } from '../errors.js';
 import { exportResult } from '../exporters/exportResults.js';
 import { runBatchScan, type ProfileExtractorFn } from '../extractors/batchScanner.js';
-import { extractInstagramProfile } from '../extractors/instagramExtractor.js';
-import type { BatchScanOptions, BatchScanReport, ProfileExtractionResult } from '../types.js';
+import { extractMetaProfile } from '../extractors/metaExtractor.js';
+import type { BatchScanOptions, BatchScanReport, Platform, ProfileExtractionResult } from '../types.js';
 import { renderDashboardHtml } from './dashboardHtml.js';
 
 export type BatchScannerFn = (options: BatchScanOptions) => Promise<BatchScanReport>;
@@ -105,7 +105,7 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<{
   const host = options.host ?? '127.0.0.1';
   const requestedPort = options.port ?? Number.parseInt(process.env['PORT'] ?? '3456', 10);
   const outRoot = path.resolve(options.outRoot ?? path.join(process.cwd(), 'output', 'ui'));
-  const extractorFn: ProfileExtractorFn = options.extractorFn ?? ((opts) => extractInstagramProfile(opts));
+  const extractorFn: ProfileExtractorFn = options.extractorFn ?? ((opts) => extractMetaProfile(opts));
   const batchScannerFn: BatchScannerFn = options.batchScannerFn ?? ((opts) => runBatchScan(opts, extractorFn));
 
   const jobs = new Map<string, Map<string, DownloadEntry>>();
@@ -142,12 +142,15 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<{
 
       if (method === 'POST' && pathname === '/api/extract') {
         const body = await readJsonBody(req);
+        const platform: Platform | undefined =
+          body['platform'] === 'facebook' ? 'facebook' : body['platform'] === 'instagram' ? 'instagram' : undefined;
         const username = typeof body['username'] === 'string' ? body['username'] : '';
         const maxPosts = typeof body['maxPosts'] === 'number' ? Math.max(1, Math.min(200, body['maxPosts'])) : 24;
         const maxEnrichPosts =
           typeof body['maxEnrichPosts'] === 'number' ? Math.max(0, Math.min(200, body['maxEnrichPosts'])) : 12;
 
         const result: ProfileExtractionResult = await extractorFn({
+          platform,
           username,
           maxPosts,
           maxEnrichPosts,
@@ -216,8 +219,10 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<{
           throw new ValidationError('Enter at least one seed username or account handle.');
         }
 
+        const platform: Platform = body['platform'] === 'facebook' ? 'facebook' : 'instagram';
         const jobDir = path.join(outRoot, `batch_${Date.now()}`);
         const report = await batchScannerFn({
+          platform,
           seedUsernames,
           outDir: jobDir,
           maxAccounts: typeof body['maxAccounts'] === 'number' ? Math.max(1, Math.min(500, body['maxAccounts'])) : 10,

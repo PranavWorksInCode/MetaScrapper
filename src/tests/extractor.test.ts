@@ -11,6 +11,7 @@ import {
 } from '../errors.js';
 import { exportResult, toCsv } from '../exporters/exportResults.js';
 import { extractRelatedAccounts, runBatchScan } from '../extractors/batchScanner.js';
+import { parseFacebookPageSnapshot } from '../extractors/facebookExtractor.js';
 import { buildLocationHistory } from '../extractors/locationAnalyzer.js';
 import { findObjectsByKeys, parsePostDetailHtml, parseProfileHtml } from '../extractors/relayParser.js';
 import { startUiServer } from '../ui/server.js';
@@ -18,9 +19,11 @@ import type { ExtractedPost, ProfileExtractionResult } from '../types.js';
 import { TtlCache } from '../utils/cache.js';
 import { loadUsernamesFromFile } from '../utils/fileLoader.js';
 import {
+  detectPlatformFromInput,
   extractTextEntities,
   formatCompactCount,
   mapWithConcurrency,
+  normalizeFacebookTarget,
   normalizeUsername,
   parseCompactCount,
   unwrapInstagramRedirect,
@@ -714,4 +717,87 @@ test('startUiServer serves HTML UI, handles extraction & downloads, and returns 
     await ui.close();
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('normalizeFacebookTarget, detectPlatformFromInput, and parseFacebookPageSnapshot parse public Facebook Pages', () => {
+  assert.equal(normalizeFacebookTarget('https://www.facebook.com/visitlondon/'), 'visitlondon');
+  assert.equal(normalizeFacebookTarget('https://www.facebook.com/profile.php?id=100064904321'), 'profile.php?id=100064904321');
+  assert.equal(detectPlatformFromInput('https://www.facebook.com/NASA'), 'facebook');
+  assert.equal(detectPlatformFromInput('nasa', 'instagram'), 'instagram');
+
+  const parsed = parseFacebookPageSnapshot(
+    {
+      url: 'https://www.facebook.com/visitlondon',
+      title: 'Visit London | Facebook',
+      h1: 'Visit London',
+      ogDescription: 'Visit London. 2,087,793 followers · 16,517 talking about this. Official London guide.',
+      ogImage: 'https://cdn.example.com/fb-og.jpg',
+      avatarSrc: 'https://cdn.example.com/fb-avatar.jpg',
+      verified: true,
+      bodyText:
+        'Visit London\n2M followers • 595 following\nIntro\nSharing the best of London\nPhotos\nAccounts with a verified badge',
+      introLinks: [{ text: 'visitlondon.com', href: 'https://visitlondon.com' }],
+      rawPosts: [
+        {
+          text: 'Hello @rachfullerphotos #VisitLondon',
+          permalink: 'https://www.facebook.com/visitlondon/posts/pfbid02u?__cft__[0]=abc&__tn__=xyz',
+          timestampText: 'Tuesday 22 December 2026 at 13:31',
+          reactionsText: '163',
+          commentsText: '13',
+        },
+      ],
+    },
+    'visitlondon',
+  );
+
+  assert.equal(parsed.profile.platform, 'facebook');
+  assert.equal(parsed.profile.followersCount, 2087793);
+  assert.equal(parsed.profile.followingCount, 595);
+  assert.equal(parsed.profile.isVerified, true);
+  assert.equal(parsed.profile.bioLinks[0]?.url, 'https://visitlondon.com');
+  assert.equal(parsed.posts.length, 1);
+  assert.equal(parsed.posts[0]?.url, 'https://www.facebook.com/visitlondon/posts/pfbid02u');
+  assert.equal(parsed.posts[0]?.likeCount, 163);
+  assert.equal(parsed.posts[0]?.commentCount, 13);
+  assert.deepEqual(parsed.posts[0]?.captionMentions, ['rachfullerphotos']);
+
+  assert.throws(
+    () =>
+      parseFacebookPageSnapshot(
+        {
+          url: 'https://www.facebook.com/ghost',
+          title: 'Facebook',
+          h1: null,
+          ogDescription: null,
+          ogImage: null,
+          avatarSrc: null,
+          verified: false,
+          bodyText: "This content isn't available at the moment",
+          introLinks: [],
+          rawPosts: [],
+        },
+        'ghost',
+      ),
+    ProfileNotFoundError,
+  );
+
+  assert.throws(
+    () =>
+      parseFacebookPageSnapshot(
+        {
+          url: 'https://www.facebook.com/login/',
+          title: 'Log in to Facebook',
+          h1: null,
+          ogDescription: null,
+          ogImage: null,
+          avatarSrc: null,
+          verified: false,
+          bodyText: '',
+          introLinks: [],
+          rawPosts: [],
+        },
+        'private_fb',
+      ),
+    AuthWallError,
+  );
 });

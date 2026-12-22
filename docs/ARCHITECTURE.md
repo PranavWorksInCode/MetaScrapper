@@ -213,3 +213,13 @@ To make extraction accessible without terminal commands, `src/ui/server.ts` prov
 - **`GET /`**: Serves the self-contained dashboard (`src/ui/dashboardHtml.ts`) with **Single Profile** and **Bulk & Auto-Discovery** views, interactive preview tables, and 1-click file download buttons.
 - **`POST /api/extract` & `POST /api/batch`**: Validate JSON inputs (1 MB cap), invoke `extractInstagramProfile()` or `runBatchScan()`, write `.xlsx`/`.csv`/`.json`/`.ndjson` files, and register allowlisted file keys in a bounded LRU-style job map (max 40 recent jobs).
 - **`GET /api/download/:jobId/:fileKey`**: Serves generated files with `Content-Disposition: attachment` strictly via the allowlisted job map (preventing path traversal).
+
+---
+
+## 9. Facebook Public Page Support (`Expansion` Branch)
+
+`src/extractors/facebookExtractor.ts` + `src/extractors/metaExtractor.ts` extend the tool to public Facebook Pages (`--platform facebook` or automatic detection for `facebook.com/` URLs):
+
+- **Headless Browser Extraction**: Because Facebook returns `HTTP 400` to plain unauthenticated `fetch` requests, `extractFacebookProfile()` reuses `launchHeadlessBrowser()` with asset blocking (`image`, `media`, `font`, `stylesheet` aborted).
+- **Structured DOM & Meta Parsing (`parseFacebookPageSnapshot`)**: Extracts exact follower counts from `meta[property="og:description"]`, following count and verified badge from header DOM, Intro bio & external links, profile picture URL (`avatarSrc` / `og:image`), and visible `[role="article"]` posts with timestamps, reactions, and comments.
+- **Platform Differences**: Public Facebook Pages do not display a total `Posts Count` (`postsCount: null`), and unauthenticated timeline scrolling halts behind a login prompt after the initial visible posts (`stoppedReason: "login_wall_reached"`).

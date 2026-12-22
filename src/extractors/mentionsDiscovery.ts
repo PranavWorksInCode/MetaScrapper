@@ -63,12 +63,14 @@ async function queryDuckDuckGoHtml(
 export async function discoverAccountMentions(
   username: string,
   posts: readonly ExtractedPost[],
-  options?: { enableWebSearch?: boolean; timeoutMs?: number },
+  options?: { enableWebSearch?: boolean; timeoutMs?: number; platform?: 'instagram' | 'facebook' },
 ): Promise<{ mentions: AccountMention[]; warnings: string[] }> {
   const mentions: AccountMention[] = [];
   const warnings: string[] = [];
   const seenUrls = new Set<string>();
   const normalizedTarget = username.toLowerCase();
+  const platform = options?.platform ?? 'instagram';
+  const platformDomain = platform === 'facebook' ? 'facebook.com' : 'instagram.com';
 
   // 1. In-platform post collaborations, tagged accounts, and caption attributions.
   for (const post of posts) {
@@ -81,7 +83,7 @@ export async function discoverAccountMentions(
         source: 'instagram_coauthor',
         title: `Co-authored post with @${coauthor}`,
         url: post.url,
-        domain: 'instagram.com',
+        domain: platformDomain,
         context: post.caption.slice(0, 180) || `Collaborative post (${post.shortcode})`,
         authorHandle: coauthor,
         timestamp: post.timestamp,
@@ -97,7 +99,7 @@ export async function discoverAccountMentions(
         source: 'instagram_usertag',
         title: `Tagged @${tagged} in post ${post.shortcode}`,
         url: post.url,
-        domain: 'instagram.com',
+        domain: platformDomain,
         context: post.caption.slice(0, 180) || `User tag in ${post.shortcode}`,
         authorHandle: tagged,
         timestamp: post.timestamp,
@@ -112,7 +114,7 @@ export async function discoverAccountMentions(
           source: 'instagram_caption_mention',
           title: `@${normalizedTarget} referenced in post caption (${post.shortcode})`,
           url: post.url,
-          domain: 'instagram.com',
+          domain: platformDomain,
           context: post.caption.slice(0, 180),
           authorHandle: normalizedTarget,
           timestamp: post.timestamp,
@@ -121,13 +123,19 @@ export async function discoverAccountMentions(
     }
   }
 
-  // 2. Public web search for external & cross-profile Instagram mentions (zero API keys).
+  // 2. Public web search for external & cross-profile mentions (zero API keys).
   if (options?.enableWebSearch !== false) {
     const timeoutMs = options?.timeoutMs ?? 12_000;
-    const queries = [
-      { q: `"@${normalizedTarget}" site:instagram.com`, source: 'web_search_instagram' as const },
-      { q: `"instagram.com/${normalizedTarget}"`, source: 'web_search_external' as const },
-    ];
+    const queries =
+      platform === 'facebook'
+        ? [
+            { q: `"facebook.com/${normalizedTarget}"`, source: 'web_search_external' as const },
+            { q: `"@${normalizedTarget}" facebook`, source: 'web_search_external' as const },
+          ]
+        : [
+            { q: `"@${normalizedTarget}" site:instagram.com`, source: 'web_search_instagram' as const },
+            { q: `"instagram.com/${normalizedTarget}"`, source: 'web_search_external' as const },
+          ];
 
     const searchResults = await Promise.allSettled(
       queries.map(async (item) => ({
@@ -147,9 +155,10 @@ export async function discoverAccountMentions(
         const cleanUrl = row.url.replace(/\/$/, '').toLowerCase();
         // Skip the target account's own profile root and sub-tabs (/reels, /tagged).
         if (
-          cleanUrl === `https://www.instagram.com/${normalizedTarget}` ||
-          cleanUrl === `https://www.instagram.com/${normalizedTarget}/reels` ||
-          cleanUrl === `https://www.instagram.com/${normalizedTarget}/tagged`
+          cleanUrl === `https://www.${platformDomain}/${normalizedTarget}` ||
+          cleanUrl === `https://www.${platformDomain}/${normalizedTarget}/reels` ||
+          cleanUrl === `https://www.${platformDomain}/${normalizedTarget}/tagged` ||
+          cleanUrl === `https://www.${platformDomain}/${normalizedTarget}/photos`
         ) {
           continue;
         }

@@ -29,6 +29,49 @@ if not exist "dist\cli.js" (
   )
 )
 
-echo Starting Meta Profile Data Extractor Web UI...
+:menu
+cls
+echo ========================================================
+echo   Meta Profile Data Extractor (Instagram and Facebook)
+echo ========================================================
+echo.
+echo   [1] Open Visual Web Window (Recommended - choose Instagram or Facebook inside browser)
+echo   [2] Quick Extract: Instagram Account
+echo   [3] Quick Extract: Facebook Public Page
+echo   [4] Exit
+echo.
+set /p choice="Choose an option (1-4) [default 1]: "
+if "%choice%"=="" set choice=1
+
+if "%choice%"=="1" goto webui
+if "%choice%"=="2" goto ig
+if "%choice%"=="3" goto fb
+if "%choice%"=="4" goto :eof
+goto menu
+
+:webui
+echo.
+echo Starting Visual Web Window...
 node dist\cli.js --ui --open
 pause
+goto :eof
+
+:ig
+echo.
+set /p ig_user="Enter Instagram username, @handle, or URL (e.g. nasa): "
+if "%ig_user%"=="" goto menu
+node dist\cli.js "%ig_user%" --platform instagram --max-posts 24 --max-enrich 24
+echo.
+echo Saved results inside the "output" folder.
+pause
+goto menu
+
+:fb
+echo.
+set /p fb_page="Enter Facebook Page handle, ID, or URL (e.g. NASA or https://www.facebook.com/visitlondon): "
+if "%fb_page%"=="" goto menu
+node dist\cli.js "%fb_page%" --platform facebook --max-posts 10
+echo.
+echo Saved results inside the "output" folder.
+pause
+goto menu

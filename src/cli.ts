@@ -3,11 +3,12 @@ import path from 'node:path';
 import { ExtractorError } from './errors.js';
 import { exportResult } from './exporters/exportResults.js';
 import { runBatchScan } from './extractors/batchScanner.js';
-import { extractInstagramProfile } from './extractors/instagramExtractor.js';
-import type { ExportFormat } from './types.js';
+import { extractMetaProfile } from './extractors/metaExtractor.js';
+import type { ExportFormat, Platform } from './types.js';
 import { startUiServer } from './ui/server.js';
 
 interface CliArgs {
+  platform?: Platform;
   usernames: string[];
   ui: boolean;
   port?: number;
@@ -48,7 +49,8 @@ Usage:
   meta-extract <seed_username> --discover --max-accounts 25 [options]
 
 Single / Standard Options:
-  -u, --username <handle>        Target Instagram username, @handle, or profile URL
+  -p, --platform <name>          Target platform: instagram | facebook (auto-detected for URLs)
+  -u, --username <handle>        Target username, @handle, page slug, or profile URL
   --usernames <a,b,c>            Comma-separated list of usernames for batch extraction
   -n, --max-posts <num>          Max posts to collect via SSR + infinite scroll (default: 24)
   --max-enrich <num>             Max posts to enrich for geotags/likes/tags (default: 12)
@@ -118,6 +120,13 @@ function parseArgs(argv: string[]): CliArgs {
       case '-h':
       case '--help':
         args.help = true;
+        break;
+      case '-p':
+      case '--platform':
+        if (next && (next === 'instagram' || next === 'facebook')) {
+          args.platform = next;
+          i++;
+        }
         break;
       case '-u':
       case '--username':
@@ -286,6 +295,7 @@ async function main(): Promise<void> {
   if (useBatchMode) {
     const outDir = args.outDir || path.join(process.cwd(), 'output', 'batch');
     const report = await runBatchScan({
+      platform: args.platform,
       seedUsernames: args.usernames,
       inputFile: args.inputFile,
       outDir,
@@ -335,7 +345,8 @@ async function main(): Promise<void> {
 
   for (const rawUsername of args.usernames) {
     try {
-      const result = await extractInstagramProfile({
+      const result = await extractMetaProfile({
+        platform: args.platform,
         username: rawUsername,
         maxPosts: args.maxPosts,
         enrichPosts: !args.noEnrich,

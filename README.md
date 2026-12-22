@@ -6,17 +6,19 @@ Extract public Instagram profile information—including **Username/Handle, Bio,
 
 ---
 
-## Easiest Way: Visual Web Window (`Expansion` Branch)
+## Easiest Way: Visual Web Window & Launcher (`Expansion` Branch)
 
-If you don't want to type terminal commands, use the built-in browser dashboard:
+If you don't want to type terminal commands, use the built-in launcher & browser dashboard (supports **both Instagram and Facebook Public Pages**):
 
-- **On Windows**: Double-click **`start-ui.bat`** in the project folder. (First run installs packages automatically, then opens the app in your browser!)
+- **On Windows**: Double-click **`start-ui.bat`** in the project folder:
+  - Choose **`[1]`** to open the **Visual Web Window** in your browser (with a Platform dropdown to pick **Instagram** or **Facebook**, preview tables, and 1-click downloads).
+  - Or choose **`[2]` (Instagram)** or **`[3]` (Facebook)** right in the launcher to enter a username/page URL directly!
 - **Or from any terminal (Windows/Mac/Linux)**:
   ```bash
   npm.cmd run ui     # Windows
   npm run ui         # Mac / Linux
   ```
-- Type any Instagram username, click **Extract Profile** (or switch to **Bulk & Auto-Discovery**), preview everything on screen, and click **Download Excel (.xlsx)**, **CSV**, or **JSON**.
+- Pick **Instagram** or **Facebook**, enter the username or Page URL, click **Extract Profile** (or switch to **Bulk & Auto-Discovery**), preview everything on screen, and click **Download Excel (.xlsx)**, **CSV**, or **JSON**.
 
 ---
 
@@ -134,7 +136,8 @@ node dist/cli.js --file accounts.txt --resume --out-dir ./output/batch
 
 | Flag | Plain-English Meaning | Default |
 |---|---|---|
-| `-u, --username <handle>` | Target Instagram username, `@handle`, or URL | — |
+| `-p, --platform <name>` | Choose `instagram` or `facebook` (auto-detected if you paste a URL) (`Expansion`) | `instagram` |
+| `-u, --username <handle>` | Target username, `@handle`, Facebook Page slug, or URL | — |
 | `--usernames <a,b,c>` | Comma-separated list of usernames to run back-to-back | — |
 | `--file <path>` | Load usernames/URLs from a `.txt` or `.csv` file (`Expansion`) | — |
 | `--discover` | Auto-discover related accounts from coauthors, tags & mentions (`Expansion`) | `false` |

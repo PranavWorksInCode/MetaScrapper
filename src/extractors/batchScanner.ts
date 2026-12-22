@@ -20,9 +20,9 @@ import type {
   ExtractOptions,
   ProfileExtractionResult,
 } from '../types.js';
-import { normalizeUsername } from '../utils/concurrency.js';
+import { normalizeFacebookTarget, normalizeUsername } from '../utils/concurrency.js';
 import { loadUsernamesFromFile } from '../utils/fileLoader.js';
-import { extractInstagramProfile } from './instagramExtractor.js';
+import { extractMetaProfile } from './metaExtractor.js';
 import { launchHeadlessBrowser } from './scrollPaginator.js';
 
 interface CheckpointState {
@@ -115,7 +115,7 @@ async function readCheckpoint(checkpointPath: string): Promise<CheckpointState |
  */
 export async function runBatchScan(
   options: BatchScanOptions,
-  extractorFn: ProfileExtractorFn = (opts) => extractInstagramProfile(opts),
+  extractorFn: ProfileExtractorFn = (opts) => extractMetaProfile(opts),
 ): Promise<BatchScanReport> {
   const startedAt = new Date().toISOString();
   const startPerf = performance.now();
@@ -134,12 +134,14 @@ export async function runBatchScan(
   const profileConcurrency = Math.max(1, Math.min(6, options.profileConcurrency ?? 2));
   const delayMs = Math.max(0, options.delayMs ?? 600);
 
+  const platform = options.platform ?? 'instagram';
   const baseExtract: Omit<ExtractOptions, 'username' | 'sharedBrowser'> = {
+    platform,
     ...(options.extractorOptions ?? {}),
     ...(options.fastMode
       ? {
-          noBrowser: true,
-          maxPosts: options.extractorOptions?.maxPosts ?? 12,
+          noBrowser: platform === 'instagram',
+          maxPosts: options.extractorOptions?.maxPosts ?? (platform === 'facebook' ? 6 : 12),
           enrichPosts: false,
           maxEnrichPosts: 0,
           discoverMentions: false,
@@ -153,9 +155,12 @@ export async function runBatchScan(
 
   const pushSeed = (raw: string): void => {
     try {
-      const normalized = normalizeUsername(raw);
-      if (!seedSet.has(normalized)) {
-        seedSet.add(normalized);
+      const normalized =
+        platform === 'facebook' || raw.toLowerCase().includes('facebook.com/')
+          ? normalizeFacebookTarget(raw)
+          : normalizeUsername(raw);
+      if (!seedSet.has(normalized.toLowerCase())) {
+        seedSet.add(normalized.toLowerCase());
         initialSeeds.push(normalized);
       }
     } catch {

@@ -1,4 +1,4 @@
-export type Platform = 'instagram';
+export type Platform = 'instagram' | 'facebook';
 
 export type ExportFormat = 'json' | 'csv' | 'xlsx' | 'all';
 
@@ -133,7 +133,9 @@ export interface ProfileExtractionResult {
 }
 
 export interface ExtractOptions {
-  /** Target Instagram username, @handle, or full profile URL. */
+  /** Target platform: 'instagram' (default), 'facebook', or auto-detected from URL. */
+  platform?: Platform;
+  /** Target username, @handle, page slug, or full profile URL. */
   username: string;
   /** Maximum number of posts to collect (default: 24). */
   maxPosts?: number;
@@ -172,6 +174,8 @@ export interface BatchScanErrorEntry {
 }
 
 export interface BatchScanOptions {
+  /** Target platform for the batch scan (default: 'instagram'). */
+  platform?: Platform;
   /** Initial seed usernames, handles, or profile URLs. */
   seedUsernames: string[];
   /** Optional path to a .txt or .csv file containing usernames/URLs. */

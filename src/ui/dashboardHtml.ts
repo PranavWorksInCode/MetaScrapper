@@ -103,6 +103,16 @@ export function renderDashboardHtml(): string {
       color: var(--muted);
       margin-bottom: 6px;
     }
+    select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 0.94rem;
+      font-family: inherit;
+    }
     input[type="text"], input[type="number"], textarea {
       width: 100%;
       padding: 10px 12px;
@@ -320,7 +330,7 @@ export function renderDashboardHtml(): string {
     <header>
       <div>
         <h1>Meta Profile Data Extractor</h1>
-        <div class="subtitle">Extract public Instagram profiles, posts, geotagged locations, and mentions into Excel, CSV &amp; JSON</div>
+        <div class="subtitle">Extract public Instagram &amp; Facebook Page profiles, posts, locations, and mentions into Excel, CSV &amp; JSON</div>
       </div>
       <span class="badge">Zero API Keys Required</span>
     </header>
@@ -336,8 +346,15 @@ export function renderDashboardHtml(): string {
     <section id="singlePanel">
       <div class="card">
         <div class="grid">
+          <div>
+            <label for="platformSelect">Platform</label>
+            <select id="platformSelect">
+              <option value="instagram" selected>Instagram</option>
+              <option value="facebook">Facebook (Public Page)</option>
+            </select>
+          </div>
           <div style="grid-column: span 2;">
-            <label for="usernameInput">Instagram Username, @handle, or Profile URL</label>
+            <label id="usernameLabel" for="usernameInput">Instagram Username, @handle, or Profile URL</label>
             <input id="usernameInput" type="text" placeholder="e.g. nasa, @visitlondon, or https://www.instagram.com/starbucks/" value="nasa" />
           </div>
           <div>
@@ -349,6 +366,7 @@ export function renderDashboardHtml(): string {
             <input id="maxEnrichInput" type="number" min="0" max="200" value="12" />
           </div>
         </div>
+        <div id="platformHint" class="subtitle" style="margin-top:8px;"></div>
 
         <div class="checks">
           <label class="check-label"><input id="noBrowserCheck" type="checkbox" /> Fast Mode (No Browser, max 12 posts)</label>
@@ -417,7 +435,14 @@ export function renderDashboardHtml(): string {
     <!-- BATCH & DISCOVERY PANEL -->
     <section id="batchPanel" class="hidden">
       <div class="card">
-        <label for="batchInput">Enter Seed Usernames or Paste Multiple Accounts (one per line)</label>
+        <div style="max-width:260px;margin-bottom:14px;">
+          <label for="batchPlatformSelect">Platform</label>
+          <select id="batchPlatformSelect">
+            <option value="instagram" selected>Instagram</option>
+            <option value="facebook">Facebook (Public Pages)</option>
+          </select>
+        </div>
+        <label id="batchLabel" for="batchInput">Enter Seed Usernames or Paste Multiple Accounts (one per line)</label>
         <textarea id="batchInput" placeholder="nasa&#10;visitlondon&#10;starbucks">visitlondon</textarea>
 
         <div class="grid" style="margin-top:14px;">
@@ -494,6 +519,31 @@ export function renderDashboardHtml(): string {
       };
     });
 
+    $('platformSelect').onchange = () => {
+      const isFb = $('platformSelect').value === 'facebook';
+      $('usernameLabel').textContent = isFb
+        ? 'Facebook Page Handle, ID, or URL'
+        : 'Instagram Username, @handle, or Profile URL';
+      $('usernameInput').placeholder = isFb
+        ? 'e.g. NASA, visitlondon, or https://www.facebook.com/NASA/'
+        : 'e.g. nasa, @visitlondon, or https://www.instagram.com/starbucks/';
+      $('platformHint').textContent = isFb
+        ? 'Facebook mode extracts public Pages via headless browser (Total Posts Count is not exposed by Facebook).'
+        : '';
+      $('noBrowserCheck').disabled = isFb;
+      $('maxEnrichInput').disabled = isFb;
+    };
+
+    $('batchPlatformSelect').onchange = () => {
+      const isFb = $('batchPlatformSelect').value === 'facebook';
+      $('batchLabel').textContent = isFb
+        ? 'Enter Facebook Page Handles or URLs (one per line)'
+        : 'Enter Seed Usernames or Paste Multiple Accounts (one per line)';
+      $('batchInput').placeholder = isFb
+        ? 'NASA\\nvisitlondon\\nhttps://www.facebook.com/Starbucks/'
+        : 'nasa\\nvisitlondon\\nstarbucks';
+    };
+
     $('runSingleBtn').onclick = async () => {
       showError('');
       const btn = $('runSingleBtn');
@@ -509,6 +559,7 @@ export function renderDashboardHtml(): string {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            platform: $('platformSelect').value,
             username: $('usernameInput').value,
             maxPosts: Number($('maxPostsInput').value) || 24,
             maxEnrichPosts: Number($('maxEnrichInput').value) || 0,
@@ -628,6 +679,7 @@ export function renderDashboardHtml(): string {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            platform: $('batchPlatformSelect').value,
             rawListText: $('batchInput').value,
             maxAccounts: Number($('batchMaxAccounts').value) || 8,
             discoveryDepth: Number($('batchDepth').value) || 1,

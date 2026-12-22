@@ -43,6 +43,61 @@ export function normalizeUsername(input: string): string {
 }
 
 /**
+ * Normalizes a Facebook Page handle, numeric ID, or URL (`NASA`, `visitlondon`,
+ * `https://www.facebook.com/NASA/`, or `profile.php?id=1000...`).
+ */
+export function normalizeFacebookTarget(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) {
+    throw new ValidationError('Facebook page username or URL cannot be empty.');
+  }
+
+  if (/^https?:\/\//i.test(trimmed) || trimmed.includes('facebook.com/') || trimmed.includes('fb.com/')) {
+    const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    let parsed: URL;
+    try {
+      parsed = new URL(withProtocol);
+    } catch {
+      throw new ValidationError(`Invalid Facebook URL: "${input}"`, input);
+    }
+
+    if (parsed.pathname.toLowerCase().includes('profile.php')) {
+      const id = parsed.searchParams.get('id');
+      if (id && /^\d+$/.test(id)) {
+        return `profile.php?id=${id}`;
+      }
+      throw new ValidationError(`Could not extract profile ID from Facebook URL: "${input}"`, input);
+    }
+
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const first = segments[0];
+    if (!first || ['watch', 'reel', 'reels', 'groups', 'events', 'marketplace', 'share', 'login'].includes(first.toLowerCase())) {
+      throw new ValidationError(`Could not extract a Facebook Page handle from URL: "${input}"`, input);
+    }
+    return first.replace(/^@+/, '');
+  }
+
+  const candidate = trimmed.replace(/^@+/, '').replace(/\/+$/, '');
+  if (!/^[a-zA-Z0-9._-]{1,100}$/.test(candidate)) {
+    throw new ValidationError(
+      `Invalid Facebook Page handle "${input}". Use a Page handle (e.g. "nasa", "visitlondon") or full facebook.com URL.`,
+      input,
+    );
+  }
+  return candidate;
+}
+
+/**
+ * Detects whether an input URL explicitly targets Facebook or Instagram.
+ */
+export function detectPlatformFromInput(input: string, fallback: 'instagram' | 'facebook' = 'instagram'): 'instagram' | 'facebook' {
+  const lower = input.toLowerCase();
+  if (lower.includes('facebook.com/') || lower.includes('fb.com/')) return 'facebook';
+  if (lower.includes('instagram.com/')) return 'instagram';
+  return fallback;
+}
+
+/**
  * Parses compact human-formatted numbers such as `"104M"`, `"32K"`, `"5,062"`, or `"1.2B"`.
  */
 export function parseCompactCount(raw: string | number | null | undefined): number | null {
